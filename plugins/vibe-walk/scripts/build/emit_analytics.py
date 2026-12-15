@@ -35,6 +35,8 @@ Source: docs/inputs/research/_seed.md §2 (D5), §3 Phase 2, §4 GENERATE list.
 """
 from __future__ import annotations
 
+from .emit_tour_module import resolve_stops
+
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -58,8 +60,9 @@ def emit_analytics(build_plan: dict) -> dict:
     """
     warnings: list[str] = []
 
-    shortlist = build_plan.get("ranked_shortlist", [])
-    step_count = len(shortlist)
+    # The stops the tour has, not the stops that were considered. TOTAL_STEPS
+    # decides whether closing the tour counts as completed or skipped.
+    step_count = len(resolve_stops(build_plan)["stops"])
     app_path = build_plan.get("app_path", "")
 
     analytics_ts = _emit_analytics_ts(step_count)

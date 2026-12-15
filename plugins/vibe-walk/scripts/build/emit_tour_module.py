@@ -10,7 +10,8 @@ Emits three files for the Driver.js / Shape A (drop-in module) path:
 
   spotlightSteps.ts
     A DriveStep[] array. Each entry uses a data-tour="<anchor>" selector (D4).
-    Aha-moment surface always appears first (step 1). Copy is benefit-led,
+    The aha moment is step 1 on a tour of 3 stops or fewer, and second to last
+    on a longer one. Copy is benefit-led,
     ≤25 words per description, register matched to the build-plan audience.
     Step copy is referenced via a tiny t() helper that reads from
     spotlight.i18n.json with inline English fallbacks — see i18n below.
@@ -35,10 +36,12 @@ Emits three files for the Driver.js / Shape A (drop-in module) path:
     the file does not break the tour — the inline fallbacks remain.
 
 Decision constraints honored:
-  D1 — Hard cap at 5 steps. If build-plan has >5 stops, emit only the top 5
-        (by rank) and add a warnings entry recommending a split tour.
+  D1 — Cap at 5 steps. If build-plan has >5 stops, emit the top 5 by rank,
+        always keeping the aha moment, and add a warnings entry recommending a
+        split tour. A longer tour needs `step_cap_approved` in the build-plan.
   D2 — Drop-in module (Shape A) only. Config-only (Shape B) is not emitted here.
-  D3 — Driver.js substrate.
+  D3 — Driver.js is the only substrate this version can emit. Any other value
+        raises UnsupportedSubstrateError instead of emitting Driver.js anyway.
   D4 — data-tour="<kebab-semantic-name>" selectors; no class selectors.
 
 Reference target: Celestia3 spotlightSteps.ts + spotlightTour.ts
@@ -60,6 +63,9 @@ from typing import Optional
 
 _STEP_CAP = 5
 
+# What this version has an emitter for. substrate_tree.py can recommend more.
+SUPPORTED_SUBSTRATES = ("driver.js",)
+
 # Audience registers: copy style hints
 _AUDIENCE_REGISTERS = {
     "b2c": "warm",
@@ -78,6 +84,65 @@ _ALIGN_CYCLE = ["start", "start", "center", "center", "end"]
 # Public API
 # ---------------------------------------------------------------------------
 
+class UnsupportedSubstrateError(ValueError):
+    """The build-plan names a tour library this version has no emitter for."""
+
+
+def resolve_stops(build_plan: dict) -> dict:
+    """
+    Settle which stops the tour has, in tour order.
+
+    The anchor pass, the tour module and the analytics adapter all have to agree
+    on this list. When each read ranked_shortlist for itself they did not:
+    anchors went into components the tour never visits, and TOTAL_STEPS counted
+    stops that had been trimmed, so tour_completed could not fire.
+
+    Reads `tour_stops` when the build-plan already carries it (settle_stops.py
+    writes it, and a builder may have removed a stop from it), else
+    ranked_shortlist sorted by rank.
+
+    Returns {"stops": [...], "warnings": [...]}. Every stop has an `anchor`.
+    Raises UnsupportedSubstrateError for a substrate with no emitter.
+    """
+    substrate = build_plan.get("substrate") or "driver.js"
+    if substrate not in SUPPORTED_SUBSTRATES:
+        raise UnsupportedSubstrateError(
+            f"This version of vibe-walk can only generate a Driver.js tour. "
+            f"The build-plan asks for {substrate}. Set substrate to driver.js, "
+            f"or build the {substrate} tour by hand from the build-plan."
+        )
+
+    warnings: list[str] = []
+    settled = build_plan.get("tour_stops")
+    stops = list(settled) if settled else _sorted_stops(build_plan)
+    stops = [{**s, "anchor": _anchor_for(s, i)} for i, s in enumerate(stops)]
+    aha_surface: str = (build_plan.get("aha_moment") or {}).get("surface", "")
+
+    # D1 — trim by rank first, then order. Ordering first moved the aha moment
+    # to second-to-last of the full shortlist, where the cut removed it.
+    cap = _step_cap(build_plan)
+    if len(stops) > cap:
+        kept = stops[:cap]
+        aha = next((s for s in stops if _is_surface(s, aha_surface)), None)
+        if aha is not None and aha not in kept:
+            kept[-1] = aha
+        warnings.append(
+            f"D1 step cap: build-plan has {len(stops)} stops — emitting the top "
+            f"{cap} only. {len(stops) - cap} stop(s) trimmed. "
+            f"Recommend splitting into a first-run tour (aha moment + core surfaces) "
+            f"+ a separate feature-discovery tour for advanced surfaces."
+        )
+        stops = kept
+    elif len(stops) > _STEP_CAP:
+        warnings.append(
+            f"D1 step cap: this tour has {len(stops)} steps, past the default cap of "
+            f"{_STEP_CAP}, on your approval. Completion drops on longer tours. "
+            f"Consider a split: a first-run tour + a feature-discovery tour."
+        )
+
+    return {"stops": _order_stops_contextually(stops, aha_surface), "warnings": warnings}
+
+
 def emit_module(build_plan: dict) -> dict:
     """
     Emit a Driver.js drop-in tour module from a resolved build-plan.
@@ -95,29 +160,9 @@ def emit_module(build_plan: dict) -> dict:
         "files"    — dict of {relative_path: file_contents}
         "warnings" — list of warning strings (empty when clean)
     """
-    warnings: list[str] = []
-
-    # Extract the stop list, sorted by rank (ascending = highest priority first)
-    stops: list[dict] = _sorted_stops(build_plan)
-    aha_surface: str = build_plan.get("aha_moment", {}).get("surface", "")
-
-    # Context-dependent stop ordering (cowpath-earned rule):
-    #   <= 3 stops: aha-first (emotional payoff immediate — short tours benefit from it)
-    #   4-5 stops:  orientation-first → aha near the END (earned-payoff arc)
-    # This matches the Celestia3 cowpath decision: sidebar nav first → natal chart last.
-    # The 3-stop boundary is where "aha-first feels disjointed" starts to bite.
-    stops = _order_stops_contextually(stops, aha_surface)
-
-    # D1 — hard cap at 5 steps
-    if len(stops) > _STEP_CAP:
-        over_count = len(stops) - _STEP_CAP
-        warnings.append(
-            f"D1 step cap: build-plan has {len(stops)} stops — emitting the top "
-            f"{_STEP_CAP} only. {over_count} stop(s) trimmed. "
-            f"Recommend splitting into a first-run tour (aha moment + core surfaces) "
-            f"+ a separate feature-discovery tour for advanced surfaces."
-        )
-        stops = stops[:_STEP_CAP]
+    resolved = resolve_stops(build_plan)
+    stops: list[dict] = resolved["stops"]
+    warnings: list[str] = resolved["warnings"]
 
     # Derive app-slug for naming (popoverClass, file name prefix)
     app_slug = _derive_app_slug(build_plan.get("app_path", "my-app"))
@@ -427,6 +472,29 @@ def _truncate_words(text: str, max_words: int) -> str:
 # ---------------------------------------------------------------------------
 # Build-plan helpers
 # ---------------------------------------------------------------------------
+
+def _step_cap(build_plan: dict) -> int:
+    """
+    5, unless the builder approved a longer tour. `step_cap_approved` is the
+    number they said yes to. Only a whole number above 5 counts as an approval.
+    """
+    approved = build_plan.get("step_cap_approved")
+    if isinstance(approved, int) and not isinstance(approved, bool) and approved > _STEP_CAP:
+        return approved
+    return _STEP_CAP
+
+
+def _anchor_for(stop: dict, index: int) -> str:
+    """The stop's data-tour value (D4): its own anchor, else its kebab-cased name."""
+    if stop.get("anchor"):
+        return stop["anchor"]
+    words = re.sub(r"([a-z0-9])([A-Z])|([A-Z])([A-Z][a-z])", r"\1\3-\2\4", stop.get("name") or "")
+    return re.sub(r"[^a-z0-9]+", "-", words.lower()).strip("-") or f"stop-{index}"
+
+
+def _is_surface(stop: dict, surface: str) -> bool:
+    return bool(surface) and surface in (stop.get("name"), stop.get("anchor"))
+
 
 def _sorted_stops(build_plan: dict) -> list[dict]:
     """
