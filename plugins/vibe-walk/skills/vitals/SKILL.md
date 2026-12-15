@@ -51,8 +51,8 @@ All paths vitals reads (never writes):
 | SKILL files | `plugins/vibe-walk/skills/*/SKILL.md` |
 | Guide references | `plugins/vibe-walk/skills/guide/references/*.md` |
 | Discovery scripts | `plugins/vibe-walk/scripts/discovery/inventory_surfaces.py`, `anchor_readiness.py`, `build_verdict.py` |
-| Build scripts | `plugins/vibe-walk/scripts/build/emit_tour_module.py`, `emit_analytics.py`, `substrate_tree.py` |
-| Anchor codemod | `plugins/vibe-walk/scripts/anchors/inject_anchors.js` |
+| Build scripts | `plugins/vibe-walk/scripts/build/emit_tour_module.py`, `emit_analytics.py`, `emit_trigger_wiring.py`, `substrate_tree.py`, `settle_stops.py` |
+| Anchor codemod | `plugins/vibe-walk/scripts/anchors/inject_anchors.js`, `run_anchors.js` |
 | Diagnostic scripts | `plugins/vibe-walk/scripts/diagnostics/anchor_drift.py` |
 | Friction triggers doc | `plugins/vibe-walk/skills/guide/references/friction-triggers.md` |
 | Host build-plan (drift check, optional) | `<host-repo>/.vibe-walk/build-plan.json` (used to locate the host app path; absent when running from the plugin repo) |
@@ -135,32 +135,34 @@ For each, confirm `SKILL.md` is present. For each present `SKILL.md`, parse the 
 
 ### Check #4 — Build scripts present
 
-**Purpose:** the three Phase 2 build scripts exist.
+**Purpose:** the five Phase 2 build scripts exist.
 
 **(a) Read.** Check for:
 - `scripts/build/emit_tour_module.py`
 - `scripts/build/emit_analytics.py`
+- `scripts/build/emit_trigger_wiring.py`
 - `scripts/build/substrate_tree.py`
+- `scripts/build/settle_stops.py`
 
 **(b) Evaluate.** Record which are missing.
 
 **(c) Report.**
-- ✓ pass: all three present. Include: `3/3 build scripts present`.
+- ✓ pass: all five present. Include: `5/5 build scripts present`.
 - ✗ fail: one or more missing. List each as `scripts/build/<name> — missing`.
 
 ---
 
 ### Check #5 — Anchor codemod present
 
-**Purpose:** the Phase 2 anchor-injection codemod exists.
+**Purpose:** the Phase 2 anchor-injection codemod and its runner exist.
 
-**(a) Read.** Check for `scripts/anchors/inject_anchors.js`.
+**(a) Read.** Check for `scripts/anchors/inject_anchors.js` and `scripts/anchors/run_anchors.js`.
 
 **(b) Evaluate.** Present or absent.
 
 **(c) Report.**
-- ✓ pass: `inject_anchors.js` present.
-- ✗ fail: `scripts/anchors/inject_anchors.js — missing`.
+- ✓ pass: both present.
+- ✗ fail: one or both missing. List each as `scripts/anchors/<name> — missing`.
 
 ---
 
@@ -214,7 +216,7 @@ This is the **differentiator extension** check. It is structurally inapplicable 
 1. Look for `.vibe-walk/build-plan.json` in the **current working directory** (the host repo's root, typical for a `/vibe-walk:vitals` invocation after a tour build).
 2. If not present, mark the check as N/A and skip the drift detection — no host context.
 3. If present, parse it to extract `app_path` (the absolute path to the host application root). Locate the tour directory (default search: `src/components/tour`, `src/tour`, `tour`, `components/tour`).
-4. Invoke `diagnostics.anchor_drift.detect(app_path)`.
+4. Invoke `diagnostics.anchor_drift.detect(app_path)`. Run it from the plugin's script folder: `cd "${CLAUDE_PLUGIN_ROOT}/scripts"` and call it with `python -c`, with `app_path` absolute.
 
 **(b) Evaluate.** Read `result["status"]`:
 - `"clean"` → no drift. Note `steps_anchors` count + `source_anchors` count.
@@ -238,7 +240,7 @@ This is the **differentiator extension** check. It is structurally inapplicable 
 
 **(a) Read.**
 1. Reuse Check #8's host-context detection (`.vibe-walk/build-plan.json` in the current working directory → `app_path`). No host context → N/A.
-2. Invoke `diagnostics.a11y_assertions.check(app_path)`.
+2. Invoke `diagnostics.a11y_assertions.check(app_path)`, the same way as Check #8.
 
 **(b) Evaluate.** Read `result["status"]`:
 - `"pass"` → every assertion holds. Note `len(result["checked"])`.

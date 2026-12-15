@@ -2,7 +2,7 @@
 /**
  * TDD tests for inject_anchors.js — the M4 jscodeshift codemod.
  *
- * Uses jscodeshift's built-in applyTransform testUtils.  Fixture source is
+ * Calls the transform with the same api run_anchors.js gives it.  Fixture source is
  * inlined as strings so Jest never tries to parse JSX itself.
  *
  * Gate coverage (D6):
@@ -15,7 +15,8 @@
  * Any gate failure → REVIEW_NEEDED entry with accurate reason code.
  */
 
-const { applyTransform } = require('jscodeshift/src/testUtils.js');
+const jscodeshift = require('jscodeshift').withParser('tsx');
+const parser = require('jscodeshift/src/getParser.js')('tsx');
 const transform = require('../inject_anchors.js');
 const { REASON_CODES } = transform;
 
@@ -27,11 +28,10 @@ function runTransform(source, plan, filePath = 'test-fixture.jsx') {
   transform._lastReviewEntries = [];
   const fileInfo = { path: filePath, source };
   const options = { plan };
-  // applyTransform returns `(output || '').trim()`.
-  // When the transform returns null (no changes), it returns '' (empty string).
-  const result = applyTransform(transform, options, fileInfo, { parser: 'tsx' });
+  const api = { jscodeshift, parse: (text) => parser.parse(text) };
+  const result = transform(fileInfo, api, options);
   const reviewNeeded = transform._lastReviewEntries || [];
-  const changed = result !== '';
+  const changed = result !== null;
   // Fall back to original source when no changes.
   return { code: changed ? result : source, reviewNeeded, changed };
 }

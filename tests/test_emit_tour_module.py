@@ -15,6 +15,7 @@ Covers:
   - Output dict shape: {"files": {...}, "warnings": [...]}
   - Each emitted file maps a relative path to its string contents
 """
+import json
 import pytest
 import sys
 from pathlib import Path
@@ -844,3 +845,49 @@ def _extract_descriptions(content: str) -> list:
         for match in re.finditer(r"description:\s*['\"`]([^'\"`]{1,300})['\"`]", content):
             descriptions.append(match.group(1).strip())
     return descriptions
+
+
+# ---------------------------------------------------------------------------
+# Step text
+# ---------------------------------------------------------------------------
+
+def test_a_second_start_does_not_open_a_second_tour():
+    """Auto-fire and the ?tour link both start the tour on a first visit."""
+    runner = emit_module({"app_path": "/x/app", "ranked_shortlist": [{"name": "A", "rank": 1}]})
+    source = runner["files"]["spotlightTour.ts"]
+    assert source.index("if (tour?.isActive()) return;") < source.index("tour = driver({")
+
+
+class TestStepText:
+    def _plan(self, **stop) -> dict:
+        return {"app_path": "/x/app", "substrate": "driver.js", "audience": "b2c",
+                "aha_moment": {"surface": "NatalCompass"},
+                "ranked_shortlist": [{"name": "NatalCompass", "rank": 1, **stop}]}
+
+    def test_written_text_wins(self):
+        result = emit_module(self._plan(title="Your birth chart", purpose="dev notes",
+                                        description="Every planet, where it was when you were born."))
+        copy = json.loads(result["files"]["spotlight.i18n.json"])
+        assert copy["spotlight.step.natal-compass.title"] == "Your birth chart"
+        assert copy["spotlight.step.natal-compass.description"].startswith("Every planet")
+        assert result["warnings"] == []
+
+    def test_placeholder_text_is_named_in_a_warning(self):
+        result = emit_module(self._plan())
+        assert "for: NatalCompass." in " ".join(result["warnings"])
+
+    def test_a_component_name_becomes_words(self):
+        copy = json.loads(emit_module(self._plan())["files"]["spotlight.i18n.json"])
+        assert copy["spotlight.step.natal-compass.title"] == "Natal Compass"
+
+    def test_a_long_description_is_cut_and_reported(self):
+        result = emit_module(self._plan(title="T", description="word " * 30))
+        copy = json.loads(result["files"]["spotlight.i18n.json"])
+        assert len(copy["spotlight.step.natal-compass.description"].split()) == 25
+        assert "30 words" in " ".join(result["warnings"])
+
+    def test_text_cannot_break_the_typescript_string(self):
+        result = emit_module(self._plan(title="It's here", description="a \\ b\nc"))
+        steps = result["files"]["spotlightSteps.ts"]
+        assert "'It\\'s here'" in steps
+        assert "'a \\\\ b c'" in steps

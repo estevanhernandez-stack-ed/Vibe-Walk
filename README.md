@@ -14,7 +14,7 @@
 Most onboarding tools assume a tour is always the answer. Vibe Walk does not — it earns the tour first.
 
 - **An honest build/don't-build verdict, as a first-class output.** "Don't build a tour here" is weighted the same as "build one." A tour layered on an already-intuitive UI trains users to dismiss future guidance. A tour on a blank-canvas first-run surface has lower ROI than fixing the empty state. A power-user tool doesn't need a spotlight tour at all. The plugin checks for these conditions and tells you honestly — that's what makes the "build" verdict trustworthy when it comes. Sherpa, the Vibe Walk persona, is a guide who will recommend against the summit when the conditions are wrong.
-- **Names the aha moment.** The single action that makes a new user say "this is worth it." Step 1 of any built tour routes here.
+- **Names the aha moment.** The single action that makes a new user say "this is worth it." It is step 1 of a tour with 3 stops or fewer, and second to last in a longer one.
 - **Generates onboarding only when it earns one.** When the verdict is `build`, you get a drop-in, instrumented, replayable Driver.js spotlight tour — you own the emitted code, same model as shadcn.
 - **A human-gated anchor pass.** Stable `data-tour` selectors are auto-injected only where it's provably safe; everything ambiguous halts for your review.
 - **A 6-event analytics adapter.** Wired into your existing analytics system, measuring downstream activation — not tour completion, which is a trap metric.
@@ -36,7 +36,7 @@ It produces a real verdict before anything is built:
 
 1. A product summary and audience read (B2C / B2B / technical) — this sets the copy register.
 2. A user-facing surface inventory: panels, regions, tabs, modals, floating widgets.
-3. A named aha-moment candidate — the action that makes a new user say "this is worth it." Step 1 of any built tour routes here.
+3. A named aha-moment candidate — the action that makes a new user say "this is worth it." Every built tour includes it.
 4. A ranked shortlist of 8–12 candidate stops, ranked by centrality to first success.
 5. An anchor-readiness verdict: are there stable selectors (`id`, `data-*`) to anchor to, or is this an anchor-pass job first?
 6. **The verdict** — `build` / `don't-build` / `cheaper-first (add empty-state or sample-data)`. Never buried, always presented with equal weight.
@@ -49,8 +49,8 @@ Run `/vibe-walk:walk`. The substrate decision tree resolves before any question 
 
 1. **Mode** — walkthrough (v1, built) vs training (v2, deferred).
 2. **Trigger model** — auto-once + replay (default), on-demand, or auto-once no-replay. Includes a sub-question about what else fires on first login — the tour queues behind it, not on top.
-3. **Substrate** — Driver.js by default; the tree routes to React Joyride, Reactour, or NextStep.js when the app warrants it. Intro.js is not available (AGPL-3).
-4. **Aha moment** — confirm Phase 1's candidate. This becomes step 1.
+3. **Substrate** — Driver.js is the only library this version generates. When React Joyride, Reactour, or NextStep.js fits the app better, the gate says so: build with Driver.js and a workaround, or stop with the plan saved. Intro.js is not available (AGPL-3).
+4. **Aha moment** — confirm Phase 1's candidate. Its place in the tour depends on the number of stops.
 5. **Primary user role** — for role-diverse products, may branch into two tours.
 
 After the five gates, the plugin builds:
@@ -97,7 +97,7 @@ Celestia3 — cycle #16, A/B against the hand-built version.
 - Walkthrough mode — a short, skippable, instrumented spotlight tour.
 - Drop-in module output (Shape A) — you own the emitted TypeScript.
 - Web only — the anchor contract requires DOM selectors.
-- Driver.js as the default substrate; decision-tree overrides to React Joyride, Reactour, NextStep.js.
+- Driver.js output only. The decision tree names React Joyride, Reactour, or NextStep.js when one fits better.
 
 **Deferred to v2:**
 - Training mode — objectives, exercises, quizzes, role gates. Architecturally distinct from walkthrough; not a v1 extension.

@@ -44,7 +44,7 @@ Canonical categories: `web-app` · `mobile-app` · `desktop-app` · `cli-tool` �
 
 ### Step 2 — resolve likely substrate (provisional)
 
-Run the D3 decision tree against the detected framework. Record the resolved substrate + the condition that picked it. This is provisional; `walk` confirms.
+Run the D3 decision tree against the detected framework. Record the resolved substrate + the condition that picked it. This is provisional; `walk` confirms. The tree can recommend a library this version cannot generate: only Driver.js has an emitter. Say so in Step 4 when it happens.
 
 ### Step 3 — detect existing onboarding
 
@@ -63,6 +63,7 @@ Right? (yes / pick another / let me describe it)
 
 ```json
 {
+  "app_path": "<absolute path of the app to tour>",
   "category": "<framework anchor> — <one-line purpose>",
   "framework": "<detected framework>",
   "likely_substrate": "<resolved substrate>",
@@ -71,12 +72,15 @@ Right? (yes / pick another / let me describe it)
 }
 ```
 
+`app_path` is the folder that holds the app's own `package.json`. In a monorepo that is the app's workspace folder, not the repo root; if more than one workspace has a UI, name the one you picked in the Step 4 question. `discover` reads this value.
+
 Create `.vibe-walk/` if needed. Atomic write. Do NOT create discovery.json here — that's `discover`'s job.
 
 ### Step 6 — hand back
 
 ```
 Set up:
+- App: [app_path]
 - Category: [category]
 - Likely substrate: [substrate]
 - Existing onboarding: [summary]

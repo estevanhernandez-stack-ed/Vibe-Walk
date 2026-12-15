@@ -30,13 +30,26 @@ Invoke `session-logger.start("discover", project_dir_basename)`. Store the retur
 
 ### 2. Locate the target app
 
-Read `.vibe-walk/config.json` for `app_path` (set by bootstrap). If absent, ask:
+Read `.vibe-walk/config.json` for `app_path` (set by bootstrap). If it is absent, as in a config written before 0.3.1, or the folder no longer exists, use the current project root when it holds a `package.json`, and write that absolute path back to the config. Only if neither works, ask:
 
 ```
 I need the path to the app you want to tour. Absolute path or relative to here?
 ```
 
 ### 3. Run inventory_surfaces
+
+**Where the scripts are.** Every script ships inside the plugin, not in the user's project. Run the Python steps from the plugin's script folder, and give every path in the user's project as an absolute path:
+
+```bash
+cd "${CLAUDE_PLUGIN_ROOT}/scripts" && python - <<'PY'
+from discovery.inventory_surfaces import inventory
+print(inventory(r"<absolute app_path>"))
+PY
+```
+
+Use `python3` where `python` is missing. If `${CLAUDE_PLUGIN_ROOT}` reached you unexpanded, it is the folder two levels above this skill's own folder. Do not copy the scripts into the project.
+
+The blocks below show the calls; run each one this way.
 
 ```python
 from discovery.inventory_surfaces import inventory

@@ -220,3 +220,27 @@ def test_product_summary_falls_back_to_readme_when_claude_md_is_tooling_only(tmp
     assert "gitnexus" not in summary.lower(), (
         f"GitNexus preamble must not appear in summary. Got: {summary!r}"
     )
+
+
+# ---------------------------------------------------------------------------
+# purpose — the component's own doc comment, or its name in words
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("source, expected", [
+    # a lint directive, then the component
+    ("export default function NatalCompass() {\n  return (<div>\n"
+     "    {/* eslint-disable-next-line jsx-a11y/label -- labeled */}\n  </div>);\n}\n",
+     "Natal Compass"),
+    # a doc comment on a prop
+    ("interface Props {\n  /** Whose chart this is. */\n  subject: string;\n}\n"
+     "export default function NatalCompass(p: Props) { return <div/>; }\n", "Natal Compass"),
+    # its own doc comment: first sentence, tags dropped
+    ("/**\n * Your chart as\n * a wheel. Internal notes.\n * @param p props\n */\n"
+     "export default function NatalCompass() { return <div/>; }\n", "Your chart as a wheel."),
+    ("/** @internal */\nconst NatalCompass = () => <div/>;\n", "Natal Compass"),
+])
+def test_purpose_comes_from_the_component(tmp_path, source, expected):
+    f = tmp_path / "src" / "components" / "NatalCompass.tsx"
+    f.parent.mkdir(parents=True)
+    f.write_text(source, encoding="utf-8")
+    assert [s["purpose"] for s in inventory(str(tmp_path))["surfaces"]] == [expected]

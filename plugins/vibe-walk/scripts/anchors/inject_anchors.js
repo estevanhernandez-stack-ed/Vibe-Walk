@@ -5,18 +5,20 @@
  * Auto-injects `data-tour="<anchor-name>"` on JSX elements that pass all four
  * D6 gates.  Routes everything else to a REVIEW_NEEDED entry with a reason code.
  *
- * Usage (CLI):
- *   jscodeshift -t inject_anchors.js --parser tsx --plan='{"path/to/file.jsx":{"anchorName":"my-anchor"}}' src/
+ * Usage: run_anchors.js drives this over a build plan. Do not run it through the
+ * jscodeshift command line: its worker processes drop the review entries, so a
+ * component that needs a human is counted as skipped and nothing says why.
  *
  * Usage (programmatic / tests):
  *   const transform = require('./inject_anchors.js');
  *   transform._lastReviewEntries = [];
- *   const result = applyTransform(transform, { plan }, fileInfo, { parser: 'tsx' });
+ *   const result = transform(fileInfo, { jscodeshift: j, parse }, { plan });
+ *   // j = jscodeshift.withParser('tsx'), parse = its bare parser (see run_anchors.js)
  *   const skips = transform._lastReviewEntries;
  *
  * The four D6 AUTO-INJECT gates:
  *   (A) The root return is an intrinsic HTML element OR a directly-imported named component.
- *   (B) The function has a single unambiguous root return (no multiple top-level returns).
+ *   (B) The component the stop names has a single unambiguous root return.
  *   (C) No HOC wrapping / dynamic import / render-prop at the injection site.
  *   (D) The element does not already have a `data-tour` attribute (idempotency).
  *
@@ -39,6 +41,7 @@ const REASON_CODES = {
   SHADOW_DOM: 'SHADOW_DOM',
   CSS_MODULE_ONLY_ID: 'CSS_MODULE_ONLY_ID',
   SPREAD_PROPS_UNTYPED: 'SPREAD_PROPS_UNTYPED',
+  AMBIGUOUS_COMPONENT: 'AMBIGUOUS_COMPONENT',
   UNKNOWN: 'UNKNOWN',
 };
 
@@ -70,6 +73,10 @@ const INTRINSIC_HTML_ELEMENTS = new Set([
   'wbr',
 ]);
 
+// Wrappers that render their children and no element of their own. A data-tour
+// on one of these is accepted by React and never reaches the page.
+const RENDERS_NO_ELEMENT = /(Provider|Boundary|Context|Suspense|StrictMode|Profiler)$/;
+
 // ---------------------------------------------------------------------------
 // Transform entry point (jscodeshift API)
 // ---------------------------------------------------------------------------
@@ -95,8 +102,10 @@ function transform(fileInfo, api, options) {
   const { anchorName } = planEntry;
   const reviewEntries = [];
 
-  const root = j(fileInfo.source);
-  let modified = false;
+  // The bare parser, not j(source): recast expands tabs before it parses, which
+  // moves every offset, and the insertion below needs exact ones.
+  const root = j(api.parse(fileInfo.source));
+  let output = null;
 
   // ---------------------------------------------------------------------------
   // 1. HOC detection — look for HOC-wrapped default exports.
@@ -170,22 +179,11 @@ function transform(fileInfo, api, options) {
   });
 
   // ---------------------------------------------------------------------------
-  // 4. Find all function/arrow-function components in the file and analyse each.
+  // 4. Pick the component this stop names, then analyse that one only.
+  //    A file often declares small helpers above its main component. Taking the
+  //    first function put the anchor on a badge inside DashboardShell.tsx.
   // ---------------------------------------------------------------------------
-
-  // Collect all top-level function declarations and variable declarations
-  // that resolve to arrow functions or function expressions.
-  const functionDeclarations = root.find(j.FunctionDeclaration);
-  const arrowFunctions = root.find(j.VariableDeclarator).filter((path) => {
-    return (
-      path.value.init &&
-      (path.value.init.type === 'ArrowFunctionExpression' ||
-        path.value.init.type === 'FunctionExpression')
-    );
-  });
-
-  // Process each candidate component body.
-  let processed = false;
+  const picked = pickComponent(root, j, [planEntry.targetHint, anchorName, componentFileName(filePath)]);
 
   const processBody = (fnNode) => {
     const body = fnNode.body;
@@ -195,7 +193,7 @@ function transform(fileInfo, api, options) {
     const returnStatements = collectDirectReturns(body, j);
 
     if (returnStatements.length === 0) {
-      // No return statement — not a component.
+      // No return statement — nothing to anchor. The runner reports it.
       return;
     }
 
@@ -208,7 +206,6 @@ function transform(fileInfo, api, options) {
         REASON_CODES.CONDITIONAL_ROOT,
         planEntry,
       );
-      processed = true;
       return;
     }
 
@@ -236,7 +233,6 @@ function transform(fileInfo, api, options) {
             returned.openingElement.name.name === 'Fragment')))
     ) {
       recordReview(reviewEntries, filePath, anchorName, REASON_CODES.FRAGMENT_ROOT, planEntry);
-      processed = true;
       return;
     }
 
@@ -252,7 +248,6 @@ function transform(fileInfo, api, options) {
         REASON_CODES.CONDITIONAL_ROOT,
         planEntry,
       );
-      processed = true;
       return;
     }
 
@@ -266,7 +261,6 @@ function transform(fileInfo, api, options) {
     // ---------------------------------------------------------------------------
     if (hasRenderPropChildren(rootJSX, j)) {
       recordReview(reviewEntries, filePath, anchorName, REASON_CODES.RENDER_PROP, planEntry);
-      processed = true;
       return;
     }
 
@@ -280,7 +274,7 @@ function transform(fileInfo, api, options) {
     const isIntrinsic = INTRINSIC_HTML_ELEMENTS.has(elementName);
     const isDirectlyImported = directlyImportedComponents.has(elementName);
 
-    if (!isIntrinsic && !isDirectlyImported) {
+    if (!isIntrinsic && (!isDirectlyImported || RENDERS_NO_ELEMENT.test(elementName))) {
       // Could be a locally-defined sub-component — still ambiguous without typing.
       // Route to THIRD_PARTY_COMPONENT (the catch-all for non-intrinsic, non-imported).
       recordReview(
@@ -290,7 +284,6 @@ function transform(fileInfo, api, options) {
         REASON_CODES.THIRD_PARTY_COMPONENT,
         planEntry,
       );
-      processed = true;
       return;
     }
 
@@ -307,39 +300,25 @@ function transform(fileInfo, api, options) {
 
     if (existingDataTour) {
       recordReview(reviewEntries, filePath, anchorName, REASON_CODES.ALREADY_ANCHORED, planEntry);
-      processed = true;
       return;
     }
 
     // ---------------------------------------------------------------------------
     // All four gates pass → AUTO-INJECT
     // ---------------------------------------------------------------------------
-    const newAttr = j.jsxAttribute(
-      j.jsxIdentifier('data-tour'),
-      j.literal(anchorName),
-    );
-
-    // Insert as the first attribute for visibility.
-    openingEl.attributes.unshift(newAttr);
-    modified = true;
-    processed = true;
+    // Insert the attribute as text. Printing the changed tree instead rewrote
+    // the indentation of everything inside the element: 762 lines, once.
+    const tagEnd = openingEl.typeParameters || openingEl.typeArguments || openingEl.name;
+    output =
+      fileInfo.source.slice(0, tagEnd.end) +
+      ` data-tour="${anchorName}"` +
+      fileInfo.source.slice(tagEnd.end);
   };
 
-  // Process named function declarations.
-  functionDeclarations.forEach((path) => {
-    if (!processed) {
-      processBody(path.value);
-    }
-  });
-
-  // Process arrow/function-expression variable declarators.
-  if (!processed) {
-    arrowFunctions.forEach((path) => {
-      if (!processed) {
-        const fn = path.value.init;
-        processBody(fn);
-      }
-    });
+  if (picked.reasonCode) {
+    recordReview(reviewEntries, filePath, anchorName, picked.reasonCode, planEntry);
+  } else if (picked.fn) {
+    processBody(picked.fn);
   }
 
   // ---------------------------------------------------------------------------
@@ -347,11 +326,7 @@ function transform(fileInfo, api, options) {
   // ---------------------------------------------------------------------------
   commitReview(reviewEntries);
 
-  if (!modified) {
-    return null;
-  }
-
-  return root.toSource({ quote: 'double' });
+  return output;
 }
 
 // ---------------------------------------------------------------------------
@@ -366,6 +341,57 @@ function commitReview(entries) {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/** "src/nav/side-bar.tsx" -> "side-bar" */
+function componentFileName(filePath) {
+  return require('path').basename(filePath).replace(/\.[^.]+$/, '');
+}
+
+/**
+ * Find the component to anchor among the file's top-level declarations.
+ *
+ * `wanted` is in order of trust: the stop's name, its anchor, the file name.
+ * Names match without regard to case or separators. With no match, a file that
+ * declares exactly one component is unambiguous; more than one is a human's call.
+ *
+ * Returns { fn }, { reasonCode }, or {} when the file declares no component.
+ */
+function pickComponent(root, j, wanted) {
+  const norm = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const isFn = (node) =>
+    Boolean(node) && (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression');
+
+  const found = [];
+  root.find(j.Program).get('body').value.forEach((statement) => {
+    const exported = /^Export(Named|Default)Declaration$/.test(statement.type);
+    const node = exported && statement.declaration ? statement.declaration : statement;
+    if (node.type === 'FunctionDeclaration') {
+      found.push({ name: node.id ? node.id.name : '', fn: node });
+    } else if (isFn(node)) {
+      found.push({ name: '', fn: node }); // export default () => ...
+    } else if (node.type === 'ClassDeclaration') {
+      found.push({ name: node.id ? node.id.name : '', reasonCode: REASON_CODES.UNKNOWN });
+    } else if (node.type === 'VariableDeclaration') {
+      node.declarations.forEach((d) => {
+        if (!d.id || d.id.type !== 'Identifier') return;
+        if (isFn(d.init)) found.push({ name: d.id.name, fn: d.init });
+        // memo(...), forwardRef(...), styled.div`...`
+        else if (d.init && /^(Call|TaggedTemplate)Expression$/.test(d.init.type)) {
+          found.push({ name: d.id.name, reasonCode: REASON_CODES.HOC_WRAPPED });
+        }
+      });
+    }
+  });
+
+  for (const name of wanted.map(norm).filter(Boolean)) {
+    const match = found.find((c) => norm(c.name) === name);
+    if (match) return match;
+  }
+
+  const components = found.filter((c) => c.name === '' || /^[A-Z]/.test(c.name));
+  if (components.length > 1) return { reasonCode: REASON_CODES.AMBIGUOUS_COMPONENT };
+  return components[0] || {};
+}
 
 /**
  * Collect all `return` statements that are direct children of the given
@@ -503,7 +529,7 @@ function emitReviewNeededMd(entries, outputPath) {
     '> Generated by `inject_anchors.js` (Vibe-Walk M4).',
     '> Phase 2 does not proceed until every item below is resolved.',
     '> For each item: manually add `data-tour="<anchor-name>"` to the correct element,',
-    '> or document why the stop should be removed from the tour plan.',
+    '> or delete the stop from `tour_stops` in `.vibe-walk/build-plan.json`.',
     '',
     '## Why items end up here',
     '',
@@ -544,6 +570,8 @@ function emitReviewNeededMd(entries, outputPath) {
   lines.push('| `ALREADY_ANCHORED` | `data-tour` attribute already present — idempotency skip | Confirm the existing anchor name is correct; no action needed if it matches |');
   lines.push('| `SHADOW_DOM` | Element is inside a shadow DOM boundary | No substrate fixes this; remove or scope the tour stop |');
   lines.push('| `CSS_MODULE_ONLY_ID` | Stop was identified only by a CSS Module class name | Add a stable `data-tour` or `id` attribute manually |');
+  lines.push('| `AMBIGUOUS_COMPONENT` | The file declares several components and none has the stop\'s name | Add `data-tour` to the component you mean |');
+  lines.push('| `UNKNOWN` | No component the codemod recognizes, or the file could not be read or parsed | Add `data-tour` to the right element by hand, or correct the file path in the build plan |');
 
   const out = outputPath || path.join(process.cwd(), 'REVIEW_NEEDED.md');
   fs.writeFileSync(out, lines.join('\n') + '\n', 'utf8');
