@@ -2,6 +2,32 @@
 
 All notable changes to the vibe-walk plugin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.1] — 2026-12-15 · the build works from an installed copy
+
+Re-run `/vibe-walk:walk` for any tour built from 6 or more candidate stops. Its analytics can report finished tours as skipped, and it can be missing the aha moment.
+
+### Fixed
+
+- **The anchor step runs from an installed plugin.** The skill called `node_modules/.bin/jscodeshift` and a script path that exist only in a checkout of this repo. The new `run_anchors.js` uses your app's own `jscodeshift`. If it is missing, the plugin asks before it adds it.
+- **The halt for review happens.** The old command lost the list of components it could not anchor, so `REVIEW_NEEDED.md` was never written and the build went on with steps that pointed at nothing. Every stop is now anchored, already anchored, or listed for review.
+- **A build resumes after a review.** A component you anchored by hand counted as unresolved on the next run.
+- **The anchor goes on the component you named.** In a file with several components it went on the first one. A file where the choice is unclear goes to review, and so does a root that renders no element, such as `ThemeProvider`.
+- **Only the attribute is added to your source.** The codemod reprinted the whole element, which rewrote 762 lines of one real component.
+- **The aha moment stays in the tour.** With 7 or more candidates it was moved near the end of the list, then trimmed off. Discovery lists 8 to 12.
+- **`tour_completed` fires.** The analytics adapter counted the candidates, not the steps, so finishing a trimmed tour was reported as skipped.
+- **A stop without an anchor name gets the same one everywhere.** The codemod and the tour module derived it differently.
+- **`/vibe-walk:bootstrap` saves `app_path`**, which `/vibe-walk:discover` reads. An older config is completed on the next run.
+
+### Changed
+
+- **A tour library is never recorded and then ignored.** Only Driver.js has an emitter. When React Joyride, Reactour or NextStep.js fits better, the interview says so and offers two choices: Driver.js with a workaround, or stop with the plan saved. The emitter refuses any other value. Before, you got Driver.js whatever you chose.
+- **A tour can pass 5 steps on your explicit yes.** The cap always promised this and had no way to do it. The approved count is stored as `step_cap_approved`.
+
+### Added
+
+- `scripts/build/settle_stops.py`, which writes the tour's final stops to the build plan before any source file changes.
+- A README inside the plugin folder, and a listing icon.
+
 ## [0.3.0] — 2026-06-09 · keyboard/AT contract — focus return + emit-time a11y assertions
 
 GAP-11 of the quality-net gap analysis (vibe-plugins `docs/quality-net-gap-analysis-2026-06-09.md`). The emitted tour runs in front of brand-new users — the highest-stakes accessibility surface a host app has — and nothing verified it.

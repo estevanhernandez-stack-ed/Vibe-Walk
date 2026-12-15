@@ -9,7 +9,7 @@ Vibe-Walk is a Claude Code plugin (10th in the Vibe family). It reads a host app
 - **Languages:** Python 3.13 (discovery + emitters) and Node.js (jscodeshift codemod + tour-module fixtures).
 - **Tests:** `pytest` (Python, 205+ tests under `tests/`) and `jest@30` (JS, 23+ tests under `plugins/vibe-walk/scripts/anchors/__tests__/` — `testMatch: **/__tests__/**/*.test.js`, intentionally narrow so `.jsx` fixtures aren't collected as suites; node test environment, no jsdom).
 - **Plugin substrate:** Markdown SKILLs under `plugins/vibe-walk/skills/`, manifest at `plugins/vibe-walk/.claude-plugin/plugin.json`, scripts under `plugins/vibe-walk/scripts/`.
-- **Emitted tour stack:** Driver.js (default substrate, MIT) → TypeScript module (`spotlightSteps.ts` + `spotlightTour.ts` + `spotlight.i18n.json` sibling for step copy, swap to localize). Override substrates: React Joyride, Reactour, NextStep.js. **Intro.js is never an option** (AGPL-3 license poison for host apps).
+- **Emitted tour stack:** Driver.js (default substrate, MIT) → TypeScript module (`spotlightSteps.ts` + `spotlightTour.ts` + `spotlight.i18n.json` sibling for step copy, swap to localize). The tree can recommend React Joyride, Reactour or NextStep.js, but only Driver.js has an emitter; `emit_module` refuses the others. **Intro.js is never an option** (AGPL-3 license poison for host apps).
 - **Distribution:** Canary via this solo repo, stable via [`estevanhernandez-stack-ed/vibe-plugins`](https://github.com/estevanhernandez-stack-ed/vibe-plugins) marketplace.
 
 ## What's where
@@ -20,7 +20,8 @@ Vibe-Walk is a Claude Code plugin (10th in the Vibe family). It reads a host app
 | `plugins/vibe-walk/skills/` | Nine SKILLs: `vibe-walk` (bare router), `bootstrap`, `discover` (M1, Phase 1), `walk` (M2, Phase 1.5 + Phase 2), `vitals`, `evolve-walk`, `guide` (non-invocable shared behavior), `session-logger`, `friction-logger`. |
 | `plugins/vibe-walk/skills/guide/references/` | The contract source: `sherpa-persona.md`, `posture.md`, `conventions.md` (the D1–D6 build constraints), `friction-triggers.md`. **Read `conventions.md` before changing anything in the emitters or codemod.** |
 | `plugins/vibe-walk/scripts/discovery/` | Phase 1 readers: `inventory_surfaces.py`, `anchor_readiness.py`, `build_verdict.py`. |
-| `plugins/vibe-walk/scripts/build/` | Phase 1.5 + 2 emitters: `substrate_tree.py`, `emit_tour_module.py`, `emit_analytics.py`, `emit_trigger_wiring.py`. |
+| `plugins/vibe-walk/scripts/build/` | Phase 1.5 + 2 emitters: `substrate_tree.py`, `settle_stops.py` (writes `tour_stops`, the one list every later step reads), `emit_tour_module.py`, `emit_analytics.py`, `emit_trigger_wiring.py`. |
+| `plugins/vibe-walk/scripts/anchors/run_anchors.js` | Runs the codemod over the build plan, in-process. The jscodeshift command line loses the review entries; never call it directly. |
 | `plugins/vibe-walk/scripts/anchors/inject_anchors.js` | The 4-gate jscodeshift anchor-injection codemod (D6). Auto-inject is conservative by design; everything ambiguous halts via `REVIEW_NEEDED.md`. |
 | `tests/` | Python tests + fixtures. `fixtures/` includes `tour_worthy_app`, `single_purpose_tool`, `no_selectors_app`, `blank_canvas_app` — the four verdict shapes the discovery layer must call correctly. |
 | `docs/` | Cart-cycle artifacts: `scope.md`, `prd.md`, `spec.md`, `checklist.md`, `reflection.md`, `builder-profile.md`. |
@@ -36,7 +37,7 @@ Three phases, kept structurally separate so the discovery verdict is trustworthy
 
 ### Phase 1 — discover (autonomous, no questions)
 
-`/vibe-walk:discover` runs the discovery scripts against the host app's repo. `inventory_surfaces.py` reads the route + page surface; `anchor_readiness.py` scans for stable selectors (`id`, `data-*`) vs class-name anchoring (forbidden by D4); `build_verdict.py` weights the signals and returns one of: `build`, `don't-build`, `cheaper-first` (with the suggested cheaper move, e.g., fix the empty state instead). The named **aha moment** rides alongside the verdict — Step 1 of any built tour routes there.
+`/vibe-walk:discover` runs the discovery scripts against the host app's repo. `inventory_surfaces.py` reads the route + page surface; `anchor_readiness.py` scans for stable selectors (`id`, `data-*`) vs class-name anchoring (forbidden by D4); `build_verdict.py` weights the signals and returns one of: `build`, `don't-build`, `cheaper-first` (with the suggested cheaper move, e.g., fix the empty state instead). The named **aha moment** rides alongside the verdict: step 1 of a tour with 3 stops or fewer, second to last in a longer one.
 
 ### Phase 1.5 — walk gates (only when verdict = `build`)
 

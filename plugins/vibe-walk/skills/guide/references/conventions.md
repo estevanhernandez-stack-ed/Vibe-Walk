@@ -4,7 +4,7 @@ The resolved design decisions every command honors. These are non-negotiable bui
 
 ## D1 — Step-count cap
 
-Generated tours are hard-capped at **5 steps**, default 3–4. Step one routes to the named aha moment. To exceed 5, warn and require explicit approval; suggest splitting into a first-run tour + a separate feature-discovery tour. State the ceiling honestly: completion declines steeply past 5 steps per single-vendor (Chameleon) data — cite the curve direction and cognitive-load theory, not specific percentages.
+Generated tours are hard-capped at **5 steps**, default 3–4. The named aha moment is step 1 on a tour of 3 stops or fewer, and second to last on a longer one; the cap never trims it. To exceed 5, warn and require explicit approval, recorded as `step_cap_approved`; suggest splitting into a first-run tour + a separate feature-discovery tour. State the ceiling honestly: completion declines steeply past 5 steps per single-vendor (Chameleon) data — cite the curve direction and cognitive-load theory, not specific percentages.
 
 ## D2 — Output shape
 
@@ -12,7 +12,7 @@ Default output is a **dropped-in tour module** (the "you own the code" model). C
 
 ## D3 — Substrate
 
-Default substrate is **Driver.js** (small, framework-agnostic, MIT, serializable steps). Override only on the documented conditions (React-specific needs, Next.js multi-route → NextStep with `id` anchoring, animated surfaces → Reactour, async mount → React Joyride). **Never Intro.js** (AGPL-3 — license poison for host apps). **Shadow DOM is a hard wall** — mark the stop untourable.
+Default substrate is **Driver.js** (small, framework-agnostic, MIT, serializable steps). Override only on the documented conditions (React-specific needs, Next.js multi-route → NextStep with `id` anchoring, animated surfaces → Reactour, async mount → React Joyride). v1 has an emitter for Driver.js only: when an override condition fires, name the better library, then offer Driver.js with its limit or stop. Never record one library and emit another. **Never Intro.js** (AGPL-3 — license poison for host apps). **Shadow DOM is a hard wall** — mark the stop untourable.
 
 ## D4 — Anchor contract
 
@@ -24,4 +24,4 @@ Wire the six-event schema to the substrate's callbacks: `tour_started`, `tour_st
 
 ## D6 — Anchor-injection boundary
 
-Auto-inject `data-tour` only when all four gates hold: (a) intrinsic HTML tag or directly-imported named component, (b) single unambiguous root return, (c) no HOC / dynamic import / render-prop, (d) the attribute is absent (idempotent). Everything else routes to `REVIEW_NEEDED.md` with a per-item reason code, and **the build halts** until the human resolves the list.
+Auto-inject `data-tour` only when all four gates hold: (a) intrinsic HTML tag or directly-imported named component, (b) the component the stop names, with a single unambiguous root return, (c) no HOC / dynamic import / render-prop, (d) the attribute is absent (idempotent). A root that renders no element of its own (`*Provider`, `*Boundary`, `Suspense`) fails gate (a). Everything else routes to `REVIEW_NEEDED.md` with a per-item reason code, and **the build halts** until the human resolves the list.

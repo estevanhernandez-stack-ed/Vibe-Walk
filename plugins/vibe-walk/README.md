@@ -4,9 +4,9 @@
 
 Most onboarding tools assume a tour is always the answer. Vibe Walk earns the tour first. Discovery reads your codebase. The only thing it asks for is the path to your app, when it does not have one. It ends in a verdict: `build`, `don't-build`, or `cheaper-first`. A "don't build" result carries the same weight as "build."
 
-When the verdict is `build`, a short interview confirms the mode, trigger model, substrate, aha moment and user role. The verdict is advisory: you can build against a different one after one confirmation. The plugin then emits a drop-in tour module that you own, in the same model as shadcn. A tour has 5 steps at most, and the plugin trims extra stops with a warning. Web apps only in v1.
+When the verdict is `build`, a short interview confirms the mode, trigger model, substrate, aha moment and user role. The verdict is advisory: you can build against a different one after one confirmation. The plugin then emits a drop-in tour module that you own, in the same model as shadcn. A tour has 5 steps at most unless you explicitly approve more. The plugin trims extra stops with a warning and always keeps the aha moment. Web apps only in v1.
 
-The module is always Driver.js. The interview can record React Joyride, Reactour or NextStep.js as the substrate, but this version has no emitter for them.
+The module is always Driver.js. When React Joyride, Reactour or NextStep.js fits your app better, the interview says so. You can then build with Driver.js and a workaround, or stop with the plan saved.
 
 ## Commands
 
@@ -26,8 +26,8 @@ The module is always Driver.js. The interview can record React Joyride, Reactour
 - `CHANGELOG.md`: release history.
 - `scripts/`: helpers the skills call, in these groups.
   - `discovery/`: `inventory_surfaces.py` reads docs, routes and components. `anchor_readiness.py` scans for stable selectors. `build_verdict.py` computes the build verdict.
-  - `build/`: `substrate_tree.py` picks the tour substrate. `emit_tour_module.py` generates the Driver.js module. `emit_analytics.py` generates the analytics adapter and `TOUR_ANALYTICS.md`. `emit_trigger_wiring.py` generates `WIRING.md`.
-  - `anchors/`: `inject_anchors.js`, a jscodeshift transform. It adds `data-tour` attributes only where four safety gates pass and routes the rest to `REVIEW_NEEDED.md`. Its tests are in `__tests__/`.
+  - `build/`: `substrate_tree.py` picks the tour substrate. `settle_stops.py` writes the final list of stops to the build plan. `emit_tour_module.py` generates the Driver.js module. `emit_analytics.py` generates the analytics adapter and `TOUR_ANALYTICS.md`. `emit_trigger_wiring.py` generates `WIRING.md`.
+  - `anchors/`: `inject_anchors.js`, a jscodeshift transform. It adds `data-tour` attributes only where four safety gates pass and routes the rest to `REVIEW_NEEDED.md`. `run_anchors.js` runs it over the stops in the build plan. Their tests are in `__tests__/`.
   - `diagnostics/`: `anchor_drift.py` finds drift between the tour and your source. `a11y_assertions.py` checks the keyboard and screen-reader contract. Both are read-only.
 
 ## What it stores, and where
@@ -51,7 +51,7 @@ The generated analytics adapter is a no-op stub until you wire it to your own pr
 
 Then open your app's repo and run `/vibe-walk`. It sets up first, then points you to discovery.
 
-The helpers need Python 3. The anchor step also needs Node and [jscodeshift](https://github.com/facebook/jscodeshift), which the plugin does not ship. Add it to your project first: `npm install --save-dev jscodeshift`.
+The helpers need Python 3. The anchor step also needs Node and [jscodeshift](https://github.com/facebook/jscodeshift), which the plugin does not ship. If your project does not have it, the plugin asks before it adds it: `npm install --save-dev jscodeshift`.
 
 ## More
 
