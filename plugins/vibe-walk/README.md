@@ -2,9 +2,11 @@
 
 **Reads your app's user-facing surfaces, decides whether a spotlight tour is worth building, and when it is, generates a short, instrumented, replayable Driver.js tour with a human-gated anchor pass.**
 
-Most onboarding tools assume a tour is always the answer. Vibe Walk earns the tour first. Discovery runs on your codebase and asks you nothing. It ends in a verdict: `build`, `don't-build`, or `cheaper-first`. A "don't build" result carries the same weight as "build."
+Most onboarding tools assume a tour is always the answer. Vibe Walk earns the tour first. Discovery reads your codebase. The only thing it asks for is the path to your app, when it does not have one. It ends in a verdict: `build`, `don't-build`, or `cheaper-first`. A "don't build" result carries the same weight as "build."
 
-When the verdict is `build`, a short interview picks the trigger model, substrate, aha moment and user role. The plugin then emits a drop-in tour module that you own, in the same model as shadcn. Tours are capped at 5 steps by default, and the plugin asks for approval before exceeding that. Web apps only in v1.
+When the verdict is `build`, a short interview confirms the mode, trigger model, substrate, aha moment and user role. The verdict is advisory: you can build against a different one after one confirmation. The plugin then emits a drop-in tour module that you own, in the same model as shadcn. A tour has 5 steps at most, and the plugin trims extra stops with a warning. Web apps only in v1.
+
+The module is always Driver.js. The interview can record React Joyride, Reactour or NextStep.js as the substrate, but this version has no emitter for them.
 
 ## Commands
 
@@ -24,17 +26,19 @@ When the verdict is `build`, a short interview picks the trigger model, substrat
 - `CHANGELOG.md`: release history.
 - `scripts/`: helpers the skills call, in these groups.
   - `discovery/`: `inventory_surfaces.py` reads docs, routes and components. `anchor_readiness.py` scans for stable selectors. `build_verdict.py` computes the build verdict.
-  - `build/`: `substrate_tree.py` picks the tour substrate. `emit_tour_module.py` writes the Driver.js module. `emit_analytics.py` writes the analytics adapter and `TOUR_ANALYTICS.md`. `emit_trigger_wiring.py` writes `WIRING.md`.
-  - `anchors/`: `inject_anchors.js`, a jscodeshift transform. It adds `data-tour` attributes only where four safety gates pass and routes the rest to `REVIEW_NEEDED.md`.
+  - `build/`: `substrate_tree.py` picks the tour substrate. `emit_tour_module.py` generates the Driver.js module. `emit_analytics.py` generates the analytics adapter and `TOUR_ANALYTICS.md`. `emit_trigger_wiring.py` generates `WIRING.md`.
+  - `anchors/`: `inject_anchors.js`, a jscodeshift transform. It adds `data-tour` attributes only where four safety gates pass and routes the rest to `REVIEW_NEEDED.md`. Its tests are in `__tests__/`.
   - `diagnostics/`: `anchor_drift.py` finds drift between the tour and your source. `a11y_assertions.py` checks the keyboard and screen-reader contract. Both are read-only.
 
 ## What it stores, and where
 
-The plugin states that nothing leaves your machine.
+Nothing leaves your machine. The scripts make no network calls, and the logs are local files.
 
 - `.vibe-walk/` in your project: `config.json`, `discovery.json`, `build-plan.json`.
-- Emitted into your app: the tour module, `tourAnalytics.ts`, `TOUR_ANALYTICS.md`, `WIRING.md`, and `REVIEW_NEEDED.md` when anchors need review.
+- New files in your app, by default in `src/components/tour/`: `spotlightSteps.ts`, `spotlightTour.ts`, `spotlight.i18n.json`, `tourAnalytics.ts`, `TOUR_ANALYTICS.md` and `WIRING.md`. `REVIEW_NEEDED.md` goes in the app root when anchors need review.
+- Edits to your source: `/vibe-walk:walk` adds `data-tour` attributes to the components on the tour. It can also add a `hasSeenSpotlight` flag to your preferences file. You place the rest by hand from `WIRING.md`.
 - `~/.claude/plugins/data/vibe-walk/`: append-only session logs and `friction.jsonl`. You can delete the folder at any time. The plugin still works without it.
+- `docs/proposed-changes.md`: where `/vibe-walk:evolve-walk` writes its proposals, in a checkout of the Vibe Walk repository.
 
 The generated analytics adapter is a no-op stub until you wire it to your own provider.
 
@@ -45,7 +49,9 @@ The generated analytics adapter is a no-op stub until you wire it to your own pr
 /plugin install vibe-walk@vibe-plugins
 ```
 
-Then open your app's repo and run `/vibe-walk:discover`.
+Then open your app's repo and run `/vibe-walk`. It sets up first, then points you to discovery.
+
+The helpers need Python 3. The anchor step also needs Node and [jscodeshift](https://github.com/facebook/jscodeshift), which the plugin does not ship. Add it to your project first: `npm install --save-dev jscodeshift`.
 
 ## More
 
