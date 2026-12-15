@@ -5,7 +5,7 @@ M5 — Analytics wiring + replay.
 
 Covers:
   - All 6 event names present in the emitted wiring
-  - Each event maps to the correct Driver.js callback (assert the mapping)
+  - Events come from callbacks that report and leave Driver.js in control
   - tour_skipped vs tour_completed distinguished by last-step check
   - A host-agnostic trackTourEvent seam exists (no hardcoded vendor)
   - TOUR_ANALYTICS.md lists all 6 events + 7d and 14d attribution windows
@@ -14,13 +14,41 @@ Covers:
   - tour_started maps to drive start (not a Driver.js callback — emitted inline)
   - tour_replayed maps to replay invocation
 """
+import json
+import re
+import subprocess
 import pytest
-import sys
-from pathlib import Path
 
 # conftest.py adds SCRIPTS_ROOT to sys.path — build/ is a sub-package of that
 from build.emit_analytics import emit_analytics
+from build.emit_tour_module import emit_module
 
+
+def _node_strips_types() -> bool:
+    check = "import('node:module').then(m => process.exit(m.stripTypeScriptTypes ? 0 : 1))"
+    try:
+        return subprocess.run(["node", "-e", check], capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
+_NODE_STRIPS_TYPES = _node_strips_types()
+
+# Reads tourAnalytics.ts on stdin, records every event, prints them as JSON.
+_JS_HARNESS = """
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+const seen = [];
+globalThis.__seen = (event, payload) => seen.push([event, payload]);
+let js = stripTypeScriptTypes(readFileSync(0, 'utf8'));
+js = js.replace(/if \\(process\\.env/, '__seen(event, payload); if (process.env');
+const m = await import('data:text/javascript,' + encodeURIComponent(js));
+const start = () => m.emitTourStarted();
+const view = (i) => m.onHighlightStarted(undefined, { popover: { title: 'Step ' + i } }, { state: { activeIndex: i } });
+const close = () => m.emitTourClosed();
+@@CALLS@@
+process.stdout.write(JSON.stringify(seen));
+"""
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -44,6 +72,16 @@ def _build_plan_4_stops() -> dict:
             {"name": "run-analysis",      "anchor": "run-analysis",      "rank": 4},
         ],
     }
+
+
+def _ts() -> str:
+    return emit_analytics(_build_plan_4_stops())["files"]["tourAnalytics.ts"]
+
+
+def _wired_runner() -> str:
+    """The tour file TOUR_ANALYTICS.md tells the builder to end up with."""
+    md = emit_analytics(_build_plan_4_stops())["files"]["TOUR_ANALYTICS.md"]
+    return re.search(r"```ts\n(// spotlightTour\.ts.*?)\n```", md, re.DOTALL).group(1)
 
 
 # ---------------------------------------------------------------------------
@@ -135,42 +173,33 @@ class TestDriverJsCallbackMapping:
             "onHighlightStarted and tour_step_viewed are not co-located in the wiring"
         )
 
-    def test_tour_step_advanced_wired_to_onNextClick(self):
-        source = self._wiring_source()
-        assert "onNextClick" in source
-        assert "tour_step_advanced" in source
-        lines = source.splitlines()
-        callback_lines = [i for i, l in enumerate(lines) if "onNextClick" in l]
-        event_lines    = [i for i, l in enumerate(lines) if "tour_step_advanced" in l]
-        assert callback_lines and event_lines
-        close_enough = any(
-            abs(c - e) <= 10
-            for c in callback_lines
-            for e in event_lines
-        )
-        assert close_enough, (
-            "onNextClick and tour_step_advanced are not co-located in the wiring"
-        )
+    def test_the_guide_never_wires_a_callback_that_takes_control(self):
+        """
+        Driver.js hands the action to these callbacks. Wired for analytics, they
+        left Next, the close button and ESC dead: the user was stuck in the tour.
+        """
+        for code in (_ts(), _wired_runner()):
+            live = "\n".join(l for l in code.splitlines()
+                             if not l.strip().startswith(("//", "*", "/*")))
+            for name in ("onNextClick", "onPrevClick", "onCloseClick",
+                         "onDoneClick", "onDestroyStarted"):
+                assert name not in live, f"{name} takes control away from Driver.js"
 
-    def test_tour_skipped_and_completed_both_wired_to_onDestroyStarted(self):
-        source = self._wiring_source()
-        assert "onDestroyStarted" in source
-        assert "tour_skipped" in source
-        assert "tour_completed" in source
-        lines = source.splitlines()
-        callback_lines  = [i for i, l in enumerate(lines) if "onDestroyStarted" in l]
-        skipped_lines   = [i for i, l in enumerate(lines) if "tour_skipped" in l]
-        completed_lines = [i for i, l in enumerate(lines) if "tour_completed" in l]
-        assert callback_lines
-        # Both skip and complete must be near an onDestroyStarted
-        skip_close = any(
-            abs(c - e) <= 20 for c in callback_lines for e in skipped_lines
-        )
-        complete_close = any(
-            abs(c - e) <= 20 for c in callback_lines for e in completed_lines
-        )
-        assert skip_close,    "tour_skipped not co-located with onDestroyStarted"
-        assert complete_close, "tour_completed not co-located with onDestroyStarted"
+    def test_the_guide_shows_the_real_tour_file_plus_the_marked_lines(self):
+        """Adding analytics must not cost the progress count or the focus return."""
+        plan = _build_plan_4_stops()
+        real = emit_module(plan)["files"]["spotlightTour.ts"].splitlines()
+        wired = _wired_runner().splitlines()
+        added = [l for l in wired if l not in real]
+        unmarked = [l for l in added if "// analytics" not in l]
+        assert unmarked == [
+            "export const replaySpotlightTour = (): void => {",
+            "  startSpotlightTour();",
+            "};",
+        ]
+        assert [l for l in real if l not in wired] == [
+            "export const replaySpotlightTour = (): void => startSpotlightTour();"
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +209,7 @@ class TestDriverJsCallbackMapping:
 class TestSkipVsCompleteDistinction:
     """
     The emitted wiring MUST distinguish tour_skipped from tour_completed by
-    checking whether the user is on the last step when onDestroyStarted fires.
+    checking whether the user is on the last step when the tour closes.
     """
 
     def _wiring_source(self) -> str:
@@ -210,27 +239,44 @@ class TestSkipVsCompleteDistinction:
             "cannot be distinguished at runtime without a step-position check"
         )
 
-    def test_both_events_in_same_onDestroyStarted_block(self):
-        """
-        tour_skipped and tour_completed should both appear inside (or near)
-        the onDestroyStarted handler — not in separate, unrelated callbacks.
-        """
-        source = self._wiring_source()
-        lines = source.splitlines()
-        destroy_lines = [i for i, l in enumerate(lines) if "onDestroyStarted" in l]
-        skipped_lines   = [i for i, l in enumerate(lines) if "tour_skipped" in l]
-        completed_lines = [i for i, l in enumerate(lines) if "tour_completed" in l]
-        assert destroy_lines, "onDestroyStarted not in wiring"
-        # Both events must be within 30 lines of the same destroy handler
-        for d_line in destroy_lines:
-            skip_near     = any(abs(d_line - e) <= 30 for e in skipped_lines)
-            complete_near = any(abs(d_line - e) <= 30 for e in completed_lines)
-            if skip_near and complete_near:
-                return  # found a destroy handler that has both — pass
-        pytest.fail(
-            "Could not find a single onDestroyStarted block containing both "
-            "tour_skipped and tour_completed within 30 lines"
-        )
+
+@pytest.mark.skipif(not _NODE_STRIPS_TYPES, reason="needs Node 22.13 or later")
+class TestEventsAtRuntime:
+    """Runs the emitted tourAnalytics.ts with the calls Driver.js makes."""
+
+    def _events(self, calls: str) -> list:
+        script = _JS_HARNESS.replace("@@CALLS@@", calls)
+        run = subprocess.run(["node", "--input-type=module", "-e", script],
+                             input=_ts(), capture_output=True, text=True, encoding="utf-8")
+        assert run.returncode == 0, run.stderr
+        return json.loads(run.stdout)
+
+    def test_finishing_reports_completed_with_real_step_numbers(self):
+        events = self._events("start(); view(0); view(1); view(2); view(3); close();")
+        assert [e[0] for e in events] == [
+            "tour_started",
+            "tour_step_viewed",
+            "tour_step_advanced", "tour_step_viewed",
+            "tour_step_advanced", "tour_step_viewed",
+            "tour_step_advanced", "tour_step_viewed",
+            "tour_completed",
+        ]
+        assert events[2][1] == {"step_index": 0, "step_name": "Step 0", "total_steps": 4}
+        assert events[-1][1] == {"step_index": 3, "total_steps": 4}
+
+    def test_leaving_early_reports_skipped(self):
+        events = self._events("start(); view(0); view(1); close();")
+        assert events[-1] == ["tour_skipped",
+                              {"step_index": 1, "skipped_at_step": 2, "total_steps": 4}]
+
+    def test_going_back_is_not_an_advance(self):
+        events = self._events("start(); view(0); view(1); view(0); close();")
+        assert [e[0] for e in events].count("tour_step_advanced") == 1
+
+    def test_a_replay_starts_clean(self):
+        events = self._events("start(); view(2); view(3); close(); start(); view(0); close();")
+        assert events[-1][0] == "tour_skipped"
+        assert events[-1][1]["step_index"] == 0
 
 
 # ---------------------------------------------------------------------------

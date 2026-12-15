@@ -328,20 +328,43 @@ def _classify_file(fpath: Path, root: Path) -> dict | None:
     }
 
 
+# Comments that talk to a tool, not to a reader.
+_RE_DIRECTIVE = re.compile(r"(?i)^(eslint|ts-|@ts|prettier|istanbul|c8 |v8 |webpack|biome|stylelint)")
+
+
 def _infer_purpose(fpath: Path, component_name: str) -> str:
     """
-    Infer a short purpose string from the component name or a JSDoc comment.
+    A short purpose: the first sentence of the component's own doc comment, or
+    the component name in words.
+
+    Only a doc comment directly above the component's declaration counts. The
+    first block comment in a file is as likely to describe a prop or to be a
+    lint directive, and this text can end up in front of users.
     """
+    fallback = _pascal_to_words(component_name)
     try:
         content = fpath.read_text(encoding="utf-8", errors="ignore")
-        # Look for a JSDoc or single-line comment near the top
-        jsdoc = re.search(r"/\*\*?\s*\n?\s*\*?\s*([^\n*@{]+)", content)
-        if jsdoc:
-            return jsdoc.group(1).strip()[:120]
-        # Fall back to splitting PascalCase into words
-        return _pascal_to_words(component_name)
     except OSError:
-        return _pascal_to_words(component_name)
+        return fallback
+
+    doc = re.search(
+        r"/\*\*((?:(?!\*/).)*)\*/\s*(?://[^\n]*\n\s*)*"
+        r"(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|const|let|class)\s+"
+        + re.escape(component_name) + r"\b",
+        content,
+        re.DOTALL,
+    )
+    if not doc:
+        return fallback
+
+    lines = [re.sub(r"^\s*\*?\s?", "", line).strip() for line in doc.group(1).splitlines()]
+    text = re.split(r"(?:^|\s)@\w+", " ".join(lines).strip())[0].strip()
+    if not text or _RE_DIRECTIVE.match(text):
+        return fallback
+    sentence = re.split(r"(?<=[.!?])\s", text)[0]
+    if len(sentence) > 120:
+        sentence = sentence[:120].rsplit(" ", 1)[0]
+    return sentence
 
 
 def _pascal_to_words(name: str) -> str:

@@ -27,6 +27,7 @@ read discovery.json
             → if REVIEW_NEEDED entries exist → write REVIEW_NEEDED.md → HALT
             → if anchor pass is clean → continue
         → Phase 2, step 2: emit_tour_module.emit_module(build_plan) (M3)
+            → write a title and description for each stop, confirmed by the builder
             → write spotlightSteps.ts + spotlightTour.ts + spotlight.i18n.json to app tour directory
             → step copy goes through a t() helper with inline fallbacks;
               spotlight.i18n.json is the localization swap point
@@ -466,6 +467,13 @@ Anchor injection: all <N> stops have their anchor. Continuing to module emission
 
 #### Step 2 — Emit tour module (M3)
 
+**Write the step text first.** The scripts cannot write for the app's users: without your text a step shows the component's name and a line from its code. For each entry in `tour_stops` that has no `title` or no `description`:
+
+1. Read the component's file, and see what the user sees and does there.
+2. Write a `title` (8 words or fewer) and a `description` (25 words or fewer). Say what the user gets, in the app's own words and the register for `audience`. Do not use component names, prop names or anything from a code comment.
+3. Show the builder all the steps in tour order, and change what they ask for.
+4. Save both fields on the entry in `tour_stops` in `.vibe-walk/build-plan.json` (UTF-8). Then reload `build_plan`.
+
 ```python
 from build.emit_tour_module import emit_module
 result = emit_module(build_plan)  # build_plan is the dict written to build-plan.json
@@ -480,7 +488,7 @@ for rel_path, contents in result["files"].items():
     write_to_app_tour_dir(app_path, rel_path, contents)
 ```
 
-Surface any D1 cap warnings to the builder before moving to step 3.
+Surface any D1 cap warnings to the builder before moving to step 3. A `Step text:` warning means a step still has placeholder text, or its description was cut. Fix `tour_stops` and emit again; do not hand off a tour with that warning.
 
 **A11y assertions (emit-time gate).** Immediately after writing the emitted files, run the keyboard/AT contract check over them:
 
@@ -509,7 +517,7 @@ for rel_path, contents in analytics_result["files"].items():
     write_to_app_tour_dir(app_path, rel_path, contents)
 ```
 
-Merges into the same tour directory as step 2. `tourAnalytics.ts` is designed to import cleanly alongside `spotlightTour.ts` — the wiring guide in `TOUR_ANALYTICS.md` covers the integration.
+Merges into the same tour directory as step 2. `tourAnalytics.ts` is designed to import cleanly alongside `spotlightTour.ts` — the wiring guide in `TOUR_ANALYTICS.md` covers the integration. If you apply it for the builder, add only the lines marked `// analytics`. Never wire analytics to `onNextClick`, `onPrevClick`, `onCloseClick` or `onDestroyStarted`: Driver.js hands the action to those callbacks, and the user cannot leave the tour.
 
 #### Step 4 — Wire the trigger (M7)
 

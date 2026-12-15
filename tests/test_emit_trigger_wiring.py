@@ -728,3 +728,38 @@ class TestOnDemandTriggerModel:
             "permalink must be emitted for on-demand trigger model too"
         )
         assert "startSpotlightTour" in result["snippets"]["permalink"]
+
+
+# ---------------------------------------------------------------------------
+# WIRING.md carries the code
+# ---------------------------------------------------------------------------
+
+class TestWiringMdCarriesTheCode:
+    """It used to say: apply the snippet from snippets["flag"], which is nowhere on disk."""
+
+    @pytest.mark.parametrize("signals", [
+        _host_signals_with_flag_system(), _host_signals_no_flag_system(),
+        _host_signals_no_main_component(),
+    ])
+    def test_every_snippet_is_in_the_file(self, signals):
+        result = emit_trigger_wiring(_build_plan_with_overlays(), signals)
+        md = result["files"]["WIRING.md"]
+        for name, code in result["snippets"].items():
+            assert code.strip() in md, f"{name} is missing from WIRING.md"
+        assert "snippets[" not in md
+
+    def test_the_import_matches_the_flag_that_was_emitted(self):
+        fallback = emit_trigger_wiring(_build_plan_with_overlays(), _host_signals_no_flag_system())
+        assert "from `./spotlightFlag`" in fallback["files"]["WIRING.md"]
+        assert "from your preferences hook" not in fallback["files"]["WIRING.md"]
+
+    def test_no_hole_in_the_dependency_array(self):
+        """`[/* comment */, x]` is an array with an empty first slot."""
+        result = emit_trigger_wiring(_build_plan_with_overlays(), _host_signals_no_flag_system())
+        assert "[/*" not in result["snippets"]["auto_fire_effect"]
+
+    def test_on_demand_has_no_auto_fire_step(self):
+        plan = {**_build_plan_with_overlays(), "trigger_model": "on-demand"}
+        md = emit_trigger_wiring(plan, _host_signals_with_flag_system())["files"]["WIRING.md"]
+        assert "Not needed." in md
+        assert "```tsx\n\n```" not in md

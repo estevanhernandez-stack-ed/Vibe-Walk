@@ -62,6 +62,7 @@ from typing import Optional
 # ---------------------------------------------------------------------------
 
 _STEP_CAP = 5
+_DESCRIPTION_CAP = 25  # words
 
 # What this version has an emitter for. substrate_tree.py can recommend more.
 SUPPORTED_SUBSTRATES = ("driver.js",)
@@ -171,6 +172,7 @@ def emit_module(build_plan: dict) -> dict:
     # Build the i18n dict first so the steps file can reference its keys
     # while keeping inline English fallbacks intact.
     step_copy = _build_step_copy(stops, audience)
+    warnings.extend(_step_copy_warnings(stops))
     i18n_content = _emit_i18n_json(step_copy)
 
     # Emit the three files
@@ -231,9 +233,8 @@ def _emit_steps_file(stops: list[dict], step_copy: list[dict], app_slug: str) ->
 
         title_key = _i18n_key(anchor, "title")
         description_key = _i18n_key(anchor, "description")
-        # Escape single quotes for safe TS string literals in fallback args
-        title_fallback = step_copy[i]["title"].replace("'", "\\'")
-        description_fallback = step_copy[i]["description"].replace("'", "\\'")
+        title_fallback = _ts_string(step_copy[i]["title"])
+        description_fallback = _ts_string(step_copy[i]["description"])
 
         lines.append("  {")
         lines.append(f"    element: '[data-tour=\"{anchor}\"]',")
@@ -264,6 +265,11 @@ def _i18n_key(anchor: str, field: str) -> str:
 def _build_step_copy(stops: list[dict], audience: str) -> list[dict]:
     """
     Build per-step copy (title + description) using the audience register.
+
+    A stop's own `title` and `description` win: /vibe-walk:walk writes them to
+    tour_stops for the end user. Without them the text is a placeholder made
+    from the component name, and emit_module warns about it.
+
     Returns a list parallel to stops; each entry carries:
       "_anchor"     — anchor name (for i18n key construction)
       "title"       — generated title
@@ -280,10 +286,42 @@ def _build_step_copy(stops: list[dict], audience: str) -> list[dict]:
         purpose = stop.get("purpose", "")
         copy.append({
             "_anchor": anchor,
-            "title": _generate_title(name, purpose, register, i),
-            "description": _generate_description(name, purpose, register, i),
+            "title": _written(stop, "title") or _generate_title(name, purpose, register, i),
+            "description": _truncate_words(_written(stop, "description"), _DESCRIPTION_CAP)
+            or _generate_description(name, purpose, register, i),
         })
     return copy
+
+
+def _written(stop: dict, field: str) -> str:
+    """The stop's own step text on one line, or "" when nobody wrote any."""
+    return " ".join(str(stop.get(field) or "").split())
+
+
+def _step_copy_warnings(stops: list[dict]) -> list[str]:
+    """Name the stops whose text is a placeholder or gets cut."""
+    warnings: list[str] = []
+    missing = [s.get("name") or s["anchor"] for s in stops
+               if not (_written(s, "title") and _written(s, "description"))]
+    if missing:
+        warnings.append(
+            f"Step text: placeholder text, made from the component name, for: "
+            f"{', '.join(missing)}. Write a title and a description in tour_stops, "
+            f"then emit again."
+        )
+    for s in stops:
+        count = len(_written(s, "description").split())
+        if count > _DESCRIPTION_CAP:
+            warnings.append(
+                f"Step text: the description for {s.get('name') or s['anchor']} has "
+                f"{count} words and was cut to {_DESCRIPTION_CAP}."
+            )
+    return warnings
+
+
+def _ts_string(text: str) -> str:
+    """Escape text for a single-quoted TypeScript string."""
+    return text.replace("\\", "\\\\").replace("'", "\\'")
 
 
 def _emit_i18n_json(step_copy: list[dict]) -> str:
@@ -312,9 +350,10 @@ def _emit_i18n_json(step_copy: list[dict]) -> str:
 # Runner file emitter
 # ---------------------------------------------------------------------------
 
-def _emit_runner_file(app_slug: str, stops: list[dict]) -> str:
+def _emit_runner_file(app_slug: str, stops: list[dict], analytics: bool = False) -> str:
     """
-    Emit the spotlightTour.ts runner file.
+    Emit the spotlightTour.ts runner file. With analytics=True, the same file with
+    the tourAnalytics.ts calls in place, which TOUR_ANALYTICS.md shows the builder.
 
     Matches the Celestia3 calibre:
       - import driver from driver.js
@@ -326,7 +365,25 @@ def _emit_runner_file(app_slug: str, stops: list[dict]) -> str:
       - SSR guard (typeof window check) — driver.js is browser-only
     """
     popover_class = f"{app_slug}-spotlight"
-    step_count = len(stops)
+
+    # Only onHighlightStarted and onDestroyed: they report, and Driver.js keeps
+    # control. See emit_analytics.py for the callbacks that take it away.
+    a_import = a_started = a_hook = a_closed = ""
+    replay = "export const replaySpotlightTour = (): void => startSpotlightTour();"
+    if analytics:
+        a_import = (
+            "import { emitTourClosed, emitTourReplayed, emitTourStarted, onHighlightStarted } "
+            "from './tourAnalytics'; // analytics\n"
+        )
+        a_hook = "    onHighlightStarted, // analytics\n"
+        a_closed = "      emitTourClosed(); // analytics\n"
+        a_started = "  emitTourStarted({ tour_id: 'spotlight' }); // analytics\n"
+        replay = (
+            "export const replaySpotlightTour = (): void => {\n"
+            "  emitTourReplayed({ tour_id: 'spotlight' }); // analytics\n"
+            "  startSpotlightTour();\n"
+            "};"
+        )
 
     content = f"""\
 // spotlightTour.ts
@@ -337,6 +394,8 @@ def _emit_runner_file(app_slug: str, stops: list[dict]) -> str:
 import {{ driver }} from 'driver.js';
 import 'driver.js/dist/driver.css';
 import {{ SPOTLIGHT_STEPS }} from './spotlightSteps';
+{a_import}
+let tour: ReturnType<typeof driver> | undefined;
 
 /**
  * Starts the spotlight tour. `onDone` runs once when the tour is destroyed —
@@ -352,23 +411,26 @@ export function startSpotlightTour(onDone?: () => void): void {{
   // SSR guard — driver.js requires a browser DOM; bail out on SSR/SSG renders.
   if (typeof window === 'undefined') return;
 
+  // One tour at a time: a first visit through a ?tour link asks for two starts.
+  if (tour?.isActive()) return;
+
   // a11y — remember where keyboard focus was so it can be handed back when
   // the tour closes. Without this, focus strands on document.body and
   // keyboard / screen-reader users restart navigation from the top.
   const previouslyFocused =
     document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
-  const tour = driver({{
+  tour = driver({{
     showProgress: true,
     showButtons: ['next', 'previous', 'close'],
     popoverClass: '{popover_class}',
     steps: SPOTLIGHT_STEPS,
-    onDestroyed: () => {{
-      previouslyFocused?.focus();
+{a_hook}    onDestroyed: () => {{
+{a_closed}      previouslyFocused?.focus();
       onDone?.();
     }},
   }});
-  tour.drive();
+{a_started}  tour.drive();
 }}
 
 /**
@@ -376,7 +438,7 @@ export function startSpotlightTour(onDone?: () => void): void {{
  * surface. No first-run gate; fires any time the user wants a replay.
  * Alias of startSpotlightTour with no onDone callback.
  */
-export const replaySpotlightTour = (): void => startSpotlightTour();
+{replay}
 """
     return content
 
@@ -393,7 +455,7 @@ def _generate_title(name: str, purpose: str, register: str, index: int) -> str:
     """
     # Clean up the name (kebab-case → words)
     words = name.replace("-", " ").replace("_", " ")
-    words = re.sub(r"\s+", " ", words).strip()
+    words = _split_pascal(re.sub(r"\s+", " ", words).strip())
 
     # Capitalise first word
     if words:
@@ -426,7 +488,7 @@ def _generate_description(name: str, purpose: str, register: str, index: int) ->
         base = purpose.strip()
     else:
         # Fallback: derive from name
-        words = name.replace("-", " ").replace("_", " ").strip()
+        words = _split_pascal(name.replace("-", " ").replace("_", " ").strip())
         base = words[0].upper() + words[1:] if words else name
 
     # Register-specific suffix framing
@@ -441,7 +503,12 @@ def _generate_description(name: str, purpose: str, register: str, index: int) ->
         desc = _make_benefit_led(base, "Your starting point.")
 
     # HARD CAP: ≤25 words (D1-honest / GENERATE constraint)
-    return _truncate_words(desc, 25)
+    return _truncate_words(desc, _DESCRIPTION_CAP)
+
+
+def _split_pascal(text: str) -> str:
+    """'NatalCompass' → 'Natal Compass', 'AIOracle' → 'AI Oracle'."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", text)
 
 
 def _make_benefit_led(base: str, fallback_suffix: str) -> str:

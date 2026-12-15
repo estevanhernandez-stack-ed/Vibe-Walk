@@ -157,16 +157,17 @@ def emit_trigger_wiring(build_plan: dict, host_signals: dict) -> dict:
             "the effect there."
         )
 
-    wiring_md = _emit_wiring_md(
-        build_plan, host_signals, flag_system, main_component, all_overlays, trigger_model
-    )
-
     snippets = {
         "flag":             flag_snippet,
         "auto_fire_effect": auto_fire_snippet,
         "replay":           replay_snippet,
         "permalink":        permalink_snippet,
     }
+
+    wiring_md = _emit_wiring_md(
+        build_plan, host_signals, flag_system, main_component, all_overlays,
+        trigger_model, snippets,
+    )
 
     return {
         "files":        {"WIRING.md": wiring_md},
@@ -286,17 +287,15 @@ def _emit_auto_fire_effect(
     if flag_system is not None:
         flag_check = f"!{_SIBLING_FLAG}"
         flag_setter_call = f"{_SIBLING_FLAG_SETTER}(true);"
-        flag_dep = _SIBLING_FLAG
         import_note = (
             f"// Import {_SIBLING_FLAG} and {_SIBLING_FLAG_SETTER} from your preferences hook."
         )
     else:
         flag_check = "!getHasSeenSpotlight()"
         flag_setter_call = "setHasSeenSpotlight(true);"
-        flag_dep = "/* localStorage — no dep needed */"
         import_note = (
-            "// Import getHasSeenSpotlight and setHasSeenSpotlight from your "
-            "trigger-wiring module."
+            "// Import getHasSeenSpotlight and setHasSeenSpotlight from "
+            "'./spotlightFlag' (Step 1)."
         )
 
     overlay_dep = _overlay_dep_name(overlays) if overlays else None
@@ -359,8 +358,6 @@ def _build_dep_array(flag_system: Optional[dict], overlay_dep: Optional[str]) ->
     deps = []
     if flag_system is not None:
         deps.append(_SIBLING_FLAG)
-    else:
-        deps.append("/* localStorage — stateless */")
     if overlay_dep:
         deps.append(overlay_dep)
     deps.append("isOnboardingComplete")
@@ -463,10 +460,15 @@ def _emit_wiring_md(
     main_component: Optional[dict],
     overlays: list,
     trigger_model: str,
+    snippets: dict,
 ) -> str:
     """
-    Emit a precise, host-specific placement guide for the trigger wiring.
+    Emit a precise, host-specific placement guide for the trigger wiring. The
+    guide carries the code itself: the builder opens this file, not the dict.
     """
+    def block(name: str, lang: str = "tsx") -> str:
+        return f"```{lang}\n{snippets[name].rstrip()}\n```"
+
     app_path = build_plan.get("app_path", "your app")
     app_name = Path(app_path).name if app_path else "your app"
 
@@ -484,15 +486,8 @@ Add `{_SIBLING_FLAG}` as a sibling flag alongside your existing flags \
 ({', '.join(existing_flags) if existing_flags else existing_sample}).
 
 This extends your current onboarding-state system — not a new store.
-Apply the `flag` snippet from `snippets["flag"]` to this file.
 
-```
-// In your preferences type:
-{_SIBLING_FLAG}: boolean;
-
-// In your default/initial state, alongside {existing_sample}:
-{_SIBLING_FLAG}: false,
-```
+{block("flag", "ts")}
 """
     else:
         flag_section = f"""\
@@ -500,8 +495,9 @@ Apply the `flag` snippet from `snippets["flag"]` to this file.
 
 **No existing flag system detected.** Using a localStorage fallback.
 
-Apply the `flag` snippet from `snippets["flag"]` — it creates
-`getHasSeenSpotlight()` and `setHasSeenSpotlight()` helpers.
+Save this as `spotlightFlag.ts`, next to `spotlightTour.ts`:
+
+{block("flag", "ts")}
 
 **Recommendation:** once you identify your onboarding-state store, migrate
 this flag to a sibling position alongside your existing flags. Never maintain
@@ -509,7 +505,23 @@ two parallel stores long-term.
 """
 
     # Effect placement section
-    if main_component:
+    flag_import = (
+        f"Import `{_SIBLING_FLAG}` and `{_SIBLING_FLAG_SETTER}` from your preferences hook."
+        if flag_system
+        else "Import `getHasSeenSpotlight` and `setHasSeenSpotlight` from `./spotlightFlag`."
+    )
+    gate_note = """\
+**Replace `isOnboardingComplete` with your own condition.** It has to be true only
+when onboarding is done and the tour's stops are on the page. Driver.js does not
+wait: a stop that is not there yet gets a popover that points at nothing.
+"""
+    if trigger_model == "on-demand":
+        effect_section = """\
+## Step 2 — Place the auto-fire effect
+
+Not needed. This tour starts only when the user asks for it.
+"""
+    elif main_component:
         comp_name = main_component.get("name", "your main component")
         comp_file = main_component.get("file", "your main component file")
         effect_section = f"""\
@@ -521,11 +533,13 @@ two parallel stores long-term.
 This is your main authenticated/dashboard component — the right place for the
 auto-fire effect because it mounts once per session after authentication.
 
-Apply the `auto_fire_effect` snippet from `snippets["auto_fire_effect"]`:
   1. Import `startSpotlightTour` from `./spotlightTour`.
-  2. Import `{_SIBLING_FLAG}` and `{_SIBLING_FLAG_SETTER}` from your preferences hook.
-  3. Add the `useEffect` call inside `{comp_name}` (not in a child component).
+  2. {flag_import}
+  3. Add this effect inside `{comp_name}` (not in a child component):
 
+{block("auto_fire_effect")}
+
+{gate_note}
 **Human gate:** confirm the placement — this is the one edit the plugin cannot
 safely auto-apply. Once confirmed, the effect fires exactly once on first visit.
 """
@@ -537,11 +551,13 @@ safely auto-apply. Once confirmed, the effect fires exactly once on first visit.
 that mounts once per session after authentication — typically your main dashboard
 or home component.
 
-Apply the `auto_fire_effect` snippet from `snippets["auto_fire_effect"]`:
   1. Import `startSpotlightTour` from `./spotlightTour`.
-  2. Import your flag getter/setter.
-  3. Add the `useEffect` call inside your main authenticated component.
+  2. {flag_import}
+  3. Add this effect inside your main authenticated component:
 
+{block("auto_fire_effect")}
+
+{gate_note}
 **Human gate:** identify and confirm the target component before applying.
 """
 
@@ -564,8 +580,7 @@ have closed AND the user has completed a qualifying first action.
 **Where:** any persistent surface the user can reach at any time — help menu,
 settings panel, navigation footer, or a floating "?" button.
 
-Apply the `replay` snippet from `snippets["replay"]`. It renders a
-`<button onClick={{replaySpotlightTour}}>Take the Tour</button>` control.
+{block("replay")}
 
 Import `replaySpotlightTour` from `./spotlightTour` at the top of the file
 where you add this control.
@@ -578,14 +593,13 @@ It fires any time the user wants a replay.
     if main_component:
         comp_name_for_permalink = main_component.get("name", "your main component")
         permalink_placement = (
-            f"Place the `permalink` snippet from `snippets[\"permalink\"]` as a sibling "
-            f"`useEffect` alongside the auto-fire effect in `{comp_name_for_permalink}`."
+            f"Add this effect to `{comp_name_for_permalink}`, next to the auto-fire "
+            f"effect if you placed one."
         )
     else:
         permalink_placement = (
-            "Place the `permalink` snippet from `snippets[\"permalink\"]` as a sibling "
-            "`useEffect` alongside the auto-fire effect in your main authenticated "
-            "component."
+            "Add this effect to your main authenticated component, next to the "
+            "auto-fire effect if you placed one."
         )
 
     permalink_section = f"""\
@@ -597,6 +611,8 @@ changelog emails, onboarding follow-ups, and "Take the tour" links from
 external surfaces.
 
 {permalink_placement}
+
+{block("permalink")}
 
 Import `startSpotlightTour` from `./spotlightTour` (already imported for the
 auto-fire effect if you placed Step 2). The permalink effect:
@@ -614,9 +630,8 @@ You may skip this step if you don't need URL-based tour entry. The auto-fire
     analytics_note = """\
 ## Step 5 — Wire analytics (see TOUR_ANALYTICS.md)
 
-Open `TOUR_ANALYTICS.md` and replace the `trackTourEvent` stub with your
-analytics provider call. This is the remaining wiring step alongside the
-effect + replay placement above.
+Open `TOUR_ANALYTICS.md`. Replace the `trackTourEvent` stub with your analytics
+provider call, then add the marked lines to `spotlightTour.ts`.
 """
 
     # On-demand note
@@ -624,15 +639,16 @@ effect + replay placement above.
     if trigger_model == "on-demand":
         on_demand_note = """\
 > **Trigger model: on-demand.** No auto-fire effect is needed — the replay
-> control in Step 3 is the only entry point. Skip Step 2.
+> control in Step 3 is the main entry point. Skip Steps 1 and 2.
 
 """
 
     return f"""\
 # WIRING.md — Trigger wiring guide for {app_name}
 
-Generated by vibe-walk M7. Apply these three steps to complete the tour wiring.
-The plugin has generated exact snippets; your job is to place them.
+Generated by vibe-walk M7. Each step has the code to add and the place to put it.
+Imports are written as if the file were in the tour folder; adjust the path where
+the component is elsewhere.
 
 {on_demand_note}\
 {flag_section}

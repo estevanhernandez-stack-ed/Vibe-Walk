@@ -4,17 +4,24 @@ All notable changes to the vibe-walk plugin are documented here. The format foll
 
 ## [0.3.1] — 2026-12-15 · the build works from an installed copy
 
+**If you wired analytics into a tour from v0.3.0 or earlier, check that tour now.** The old guide used callbacks that switch off Next, the close button and ESC, so users cannot leave the tour. Generate it again, or remove `onNextClick` and `onDestroyStarted` from the `driver()` call.
+
 Re-run `/vibe-walk:walk` for any tour built from 6 or more candidate stops. Its analytics can report finished tours as skipped, and it can be missing the aha moment.
 
 ### Fixed
 
+- **Analytics no longer traps users in the tour.** `TOUR_ANALYTICS.md` wired `onNextClick` and `onDestroyStarted`, and Driver.js stops acting by itself once those are set. The adapter now only listens, through `onHighlightStarted` and `onDestroyed`. The guide shows your whole tour file with the added lines marked, so the progress count and focus return stay in place.
+- **Analytics events carry step numbers.** The adapter read `step.index`, which Driver.js does not have, so every close counted as skipped. It also failed the type check.
+- **Step text is written for your users.** It came from the first block comment in the component's file, which could be a lint directive. `/vibe-walk:walk` now writes a title and a description for each step and shows them to you. A step without them is named in a warning.
+- **A `?tour` link works on a first visit.** The link and the auto-start each opened a tour, so the "seen" flag was never saved and focus was lost on close.
+- **`WIRING.md` contains the code.** It pointed at snippets that were never saved to a file.
 - **The anchor step runs from an installed plugin.** The skill called `node_modules/.bin/jscodeshift` and a script path that exist only in a checkout of this repo. The new `run_anchors.js` uses your app's own `jscodeshift`. If it is missing, the plugin asks before it adds it.
 - **The halt for review happens.** The old command lost the list of components it could not anchor, so `REVIEW_NEEDED.md` was never written and the build went on with steps that pointed at nothing. Every stop is now anchored, already anchored, or listed for review.
 - **A build resumes after a review.** A component you anchored by hand counted as unresolved on the next run.
 - **The anchor goes on the component you named.** In a file with several components it went on the first one. A file where the choice is unclear goes to review, and so does a root that renders no element, such as `ThemeProvider`.
 - **Only the attribute is added to your source.** The codemod reprinted the whole element, which rewrote 762 lines of one real component.
 - **The aha moment stays in the tour.** With 7 or more candidates it was moved near the end of the list, then trimmed off. Discovery lists 8 to 12.
-- **`tour_completed` fires.** The analytics adapter counted the candidates, not the steps, so finishing a trimmed tour was reported as skipped.
+- **The step count matches the tour.** The analytics adapter counted the candidates, not the steps, so finishing a trimmed tour was reported as skipped.
 - **A stop without an anchor name gets the same one everywhere.** The codemod and the tour module derived it differently.
 - **`/vibe-walk:bootstrap` saves `app_path`**, which `/vibe-walk:discover` reads. An older config is completed on the next run.
 

@@ -13,13 +13,17 @@ Emits two files:
       trackTourEvent(event, payload) — the single seam the host wires to
         their own analytics provider (Amplitude, Mixpanel, Pendo, Segment, etc.).
         The default implementation is a no-op console stub; the host replaces it.
-    Wires the 6-event schema to Driver.js substrate callbacks:
-      tour_started      → emitted at drive start (inline in startSpotlightTour)
-      tour_step_viewed  → onHighlightStarted
-      tour_step_advanced → onNextClick
-      tour_skipped      → onDestroyStarted when NOT on the last step
-      tour_completed    → onDestroyStarted when ON the last step
-      tour_replayed     → emitted at replay invocation
+    Wires the 6-event schema to Driver.js callbacks that only report:
+      tour_started       → emitTourStarted, before drive()
+      tour_step_viewed   → onHighlightStarted
+      tour_step_advanced → onHighlightStarted, when the step index went up
+      tour_skipped       → emitTourClosed in onDestroyed, before the last step
+      tour_completed     → emitTourClosed in onDestroyed, on the last step
+      tour_replayed      → emitted at replay invocation
+
+    Never use onNextClick, onPrevClick, onCloseClick or onDestroyStarted here.
+    Driver.js hands the action over to those: a handler that only reports
+    leaves Next, Close and ESC dead, and the user cannot leave the tour.
 
   TOUR_ANALYTICS.md
     Names the 6 events, the host's activation event (placeholder), and the
@@ -35,7 +39,7 @@ Source: docs/inputs/research/_seed.md §2 (D5), §3 Phase 2, §4 GENERATE list.
 """
 from __future__ import annotations
 
-from .emit_tour_module import resolve_stops
+from .emit_tour_module import _derive_app_slug, _emit_runner_file, resolve_stops
 
 
 # ---------------------------------------------------------------------------
@@ -62,11 +66,15 @@ def emit_analytics(build_plan: dict) -> dict:
 
     # The stops the tour has, not the stops that were considered. TOTAL_STEPS
     # decides whether closing the tour counts as completed or skipped.
-    step_count = len(resolve_stops(build_plan)["stops"])
-    app_path = build_plan.get("app_path", "")
+    stops = resolve_stops(build_plan)["stops"]
+    # The guide shows the tour file with analytics wired in. It comes from the
+    # emitter that writes the real file, so the two cannot drift apart.
+    wired_runner = _emit_runner_file(
+        _derive_app_slug(build_plan.get("app_path", "my-app")), stops, analytics=True
+    )
 
-    analytics_ts = _emit_analytics_ts(step_count)
-    analytics_md = _emit_analytics_md(app_path)
+    analytics_ts = _emit_analytics_ts(len(stops))
+    analytics_md = _emit_analytics_md(wired_runner)
 
     return {
         "files": {
@@ -97,6 +105,7 @@ def _emit_analytics_ts(step_count: int) -> str:
 // and every event lands in your dashboard.
 //
 // See TOUR_ANALYTICS.md for the full wiring guide + provider examples.
+import type {{ DriverHook }} from 'driver.js';
 
 // ---------------------------------------------------------------------------
 // Host-agnostic seam — replace this stub with your analytics provider call.
@@ -126,102 +135,72 @@ export function trackTourEvent(
 }}
 
 // ---------------------------------------------------------------------------
-// Driver.js callback handlers — wire these into your driver() config.
+// Tour events. TOUR_ANALYTICS.md shows where each one goes in spotlightTour.ts.
 //
-// Usage: pass these as callbacks when constructing your driver() instance
-// (alongside the SPOTLIGHT_STEPS from spotlightTour.ts).
-//
-// Example integration in spotlightTour.ts:
-//   import {{ onHighlightStarted, onNextClick, onDestroyStarted, emitTourStarted }}
-//     from './tourAnalytics';
-//
-//   const tour = driver({{
-//     steps: SPOTLIGHT_STEPS,
-//     onHighlightStarted,
-//     onNextClick,
-//     onDestroyStarted,
-//     onDestroyed: onDone,
-//   }});
-//   emitTourStarted({{ tour_id: 'spotlight' }});
-//   tour.drive();
+// These only report. Do not move them to onNextClick, onPrevClick, onCloseClick
+// or onDestroyStarted: Driver.js hands the action over to those callbacks, so
+// the Next button, the close button and ESC stop working.
 // ---------------------------------------------------------------------------
 
 const TOTAL_STEPS = {step_count};
+
+// The step on screen. -1 when no tour is open.
+let currentIndex = -1;
+let currentName = '';
 
 /**
  * emitTourStarted — call immediately before tour.drive().
  * Event: tour_started
  */
 export function emitTourStarted(payload: Record<string, unknown> = {{}}): void {{
+  currentIndex = -1;
   trackTourEvent('tour_started', {{ total_steps: TOTAL_STEPS, ...payload }});
 }}
 
 /**
- * onHighlightStarted — Driver.js callback fired when a step becomes active.
- * Event: tour_step_viewed
- *
- * Wire to driver({{ onHighlightStarted }})
+ * onHighlightStarted — pass to driver({{ onHighlightStarted }}).
+ * Events: tour_step_viewed, for every step shown. tour_step_advanced, for the
+ * step the user just left, when they moved forward (Next or the arrow key).
  */
-export function onHighlightStarted(
-  element: Element | undefined,
-  step: {{ index: number; [key: string]: unknown }},
-  _options: unknown,
-): void {{
+export const onHighlightStarted: DriverHook = (_element, step, {{ state }}) => {{
+  const index = state.activeIndex ?? 0;
+  if (currentIndex >= 0 && index > currentIndex) {{
+    trackTourEvent('tour_step_advanced', {{
+      step_index: currentIndex,
+      step_name: currentName,
+      total_steps: TOTAL_STEPS,
+    }});
+  }}
+  currentIndex = index;
+  currentName = String(step.popover?.title ?? '');
   trackTourEvent('tour_step_viewed', {{
-    step_index: step.index,
-    step_name: (step as {{ popover?: {{ title?: string }} }}).popover?.title ?? '',
+    step_index: currentIndex,
+    step_name: currentName,
     total_steps: TOTAL_STEPS,
   }});
-}}
+}};
 
 /**
- * onNextClick — Driver.js callback fired when the user clicks "Next".
- * Event: tour_step_advanced
- *
- * Wire to driver({{ onNextClick }})
- */
-export function onNextClick(
-  element: Element | undefined,
-  step: {{ index: number; [key: string]: unknown }},
-  _options: unknown,
-): void {{
-  trackTourEvent('tour_step_advanced', {{
-    step_index: step.index,
-    step_name: (step as {{ popover?: {{ title?: string }} }}).popover?.title ?? '',
-    total_steps: TOTAL_STEPS,
-  }});
-}}
-
-/**
- * onDestroyStarted — Driver.js callback fired when the tour is about to be
- * destroyed (close button, ESC, or natural completion of last step).
- *
- * Distinguishes tour_skipped from tour_completed by checking whether the
- * active step index is the last step.
+ * emitTourClosed — call inside driver({{ onDestroyed }}). Covers the last step's
+ * button, the close button, ESC and a click outside.
  *
  *   - On the last step  → tour_completed (user saw every step)
  *   - Before last step  → tour_skipped   (user bailed early)
- *
- * Wire to driver({{ onDestroyStarted }})
  */
-export function onDestroyStarted(
-  element: Element | undefined,
-  step: {{ index: number; [key: string]: unknown }},
-  _options: unknown,
-): void {{
-  const isLastStep = step.index >= TOTAL_STEPS - 1;
-  if (isLastStep) {{
+export function emitTourClosed(): void {{
+  if (currentIndex >= TOTAL_STEPS - 1) {{
     trackTourEvent('tour_completed', {{
-      step_index: step.index,
+      step_index: currentIndex,
       total_steps: TOTAL_STEPS,
     }});
   }} else {{
     trackTourEvent('tour_skipped', {{
-      step_index: step.index,
-      skipped_at_step: step.index + 1,
+      step_index: currentIndex,
+      skipped_at_step: currentIndex + 1,
       total_steps: TOTAL_STEPS,
     }});
   }}
+  currentIndex = -1;
 }}
 
 /**
@@ -241,11 +220,16 @@ export function emitTourReplayed(payload: Record<string, unknown> = {{}}): void 
 # TOUR_ANALYTICS.md emitter
 # ---------------------------------------------------------------------------
 
-def _emit_analytics_md(app_path: str) -> str:
+def _emit_analytics_md(wired_runner: str) -> str:
     """
     Emit TOUR_ANALYTICS.md — names events, windows, and the host activation event.
+
+    wired_runner is spotlightTour.ts with the analytics calls in place.
     """
-    return """\
+    return _ANALYTICS_MD.replace("@@WIRED_RUNNER@@", wired_runner.rstrip("\n"))
+
+
+_ANALYTICS_MD = """\
 # TOUR_ANALYTICS.md
 <!-- Generated by vibe-walk emit_analytics — edit to add your activation event. -->
 
@@ -270,21 +254,23 @@ events flow through that single function.
 |---|---|---|
 | `tour_started` | User begins the tour (before first step) | `total_steps` |
 | `tour_step_viewed` | A step becomes active (`onHighlightStarted`) | `step_index`, `step_name`, `total_steps` |
-| `tour_step_advanced` | User clicks "Next" (`onNextClick`) | `step_index`, `step_name`, `total_steps` |
-| `tour_skipped` | Tour destroyed before the last step (`onDestroyStarted`, not last step) | `step_index`, `skipped_at_step`, `total_steps` |
-| `tour_completed` | Tour destroyed on the last step (`onDestroyStarted`, last step) | `step_index`, `total_steps` |
+| `tour_step_advanced` | User moves forward, with "Next" or the arrow key (`onHighlightStarted`) | `step_index`, `step_name`, `total_steps` |
+| `tour_skipped` | Tour closed before the last step (`emitTourClosed`) | `step_index`, `skipped_at_step`, `total_steps` |
+| `tour_completed` | Tour closed on the last step (`emitTourClosed`) | `step_index`, `total_steps` |
 | `tour_replayed` | User triggers a replay | `total_steps` |
 
 ### How `tour_skipped` vs `tour_completed` are distinguished
 
-Both fire via Driver.js's `onDestroyStarted` callback (fired before the tour is
-destroyed — covers close button, ESC, and natural last-step completion). The
-distinction is a last-step check:
+Both fire from `emitTourClosed`, which runs in Driver.js's `onDestroyed` callback.
+That callback runs after any close: the last step's button, the close button, ESC,
+or a click outside. The distinction is a last-step check:
 
 ```ts
-const isLastStep = step.index >= TOTAL_STEPS - 1;
-// isLastStep → tour_completed; else → tour_skipped
+currentIndex >= TOTAL_STEPS - 1
+// true → tour_completed; false → tour_skipped
 ```
+
+If you add or remove a step by hand, change `TOTAL_STEPS` in `tourAnalytics.ts` too.
 
 ---
 
@@ -336,35 +322,17 @@ but activates the feature is a success.
    }
    ```
 
-2. In `spotlightTour.ts`, import and wire the callbacks:
+2. In `spotlightTour.ts`, add the lines marked `// analytics`.
+   `replaySpotlightTour` becomes a function with two lines in it. Leave the rest of
+   the file as it is. The finished file looks like this:
 
-   ```ts
-   import {
-     emitTourStarted,
-     onHighlightStarted,
-     onNextClick,
-     onDestroyStarted,
-     emitTourReplayed,
-   } from './tourAnalytics';
+```ts
+@@WIRED_RUNNER@@
+```
 
-   export function startSpotlightTour(onDone?: () => void): void {
-     if (typeof window === 'undefined') return;
-     emitTourStarted({ tour_id: 'spotlight' });
-     const tour = driver({
-       steps: SPOTLIGHT_STEPS,
-       onHighlightStarted,
-       onNextClick,
-       onDestroyStarted,
-       onDestroyed: onDone,
-     });
-     tour.drive();
-   }
-
-   export const replaySpotlightTour = (): void => {
-     emitTourReplayed({ tour_id: 'spotlight' });
-     startSpotlightTour();
-   };
-   ```
+   **Do not use `onNextClick`, `onPrevClick`, `onCloseClick` or `onDestroyStarted`
+   for analytics.** Driver.js stops doing the action itself when you set one of
+   them, so the buttons and ESC stop working and the user cannot leave the tour.
 
 3. Create a funnel in your analytics dashboard:
    `tour_started` → `tour_step_viewed` (×N) → `tour_completed` → `YOUR_ACTIVATION_EVENT`
